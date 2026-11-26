@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from openrct_plugin_pm.errors import FileConflictError, PluginManagerError
+from openrct_plugin_pm.installer import PluginInstaller
+from openrct_plugin_pm.models import AppState, InstalledFile, Plugin, RemoteFile, Repository
+
+
+class FakeDownloader:
+    def download_to(self, remote_file: RemoteFile, destination: Path) -> int:
+        body = f"contents:{remote_file.source_path}".encode()
+        destination.write_bytes(body)
+        return len(body)
+
+
+class FailingDownloader:
+    def download_to(self, remote_file: RemoteFile, destination: Path) -> int:
+        if remote_file.source_path.endswith("second.js"):
+            raise OSError("network failed")
+        destination.write_bytes(b"staged")
+        return len(b"staged")
+
+
+def test_install_uses_stable_ids_and_blocks_cross_plugin_filename_collision(
+    tmp_path: Path,
+) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    first = Plugin("first-id", "Same title", author="Author A")
+    second = Plugin("second-id", "Same title", author="Author B")
+    first_file = RemoteFile("dist/index.js", "https://example.test/first")
+    second_file = RemoteFile("build/index.js", "https://example.test/second")
+    state = AppState()
+
+    installed = installer.install(first, repository, [first_file], state)
+    state.installations[first.id] = installed
+
+    with pytest.raises(FileConflictError, match="already managed"):
+        installer.install(second, repository, [second_file], state)
+
+    assert (plugin_dir / "index.js").read_bytes() == b"contents:dist/index.js"
+
+
+def test_remove_preserves_locally_modified_plugin_file(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    plugin = Plugin("stable-id", "A plugin")
+    remote_file = RemoteFile("index.js", "https://example.test/index")
+    installed = installer.install(plugin, repository, [remote_file], AppState())
+    (plugin_dir / "index.js").write_bytes(b"user edits")
+
+    preserved = installer.remove(installed)
+
+    assert preserved == ["index.js"]
+    assert (plugin_dir / "index.js").read_bytes() == b"user edits"
+
+
+def test_case_insensitive_filename_collisions_are_rejected(tmp_path: Path) -> None:
+    installer = PluginInstaller(tmp_path / "plugins", FakeDownloader())
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    plugin = Plugin("stable-id", "A plugin")
+    files = [
+        RemoteFile("dist/plugin.js", "https://example.test/one"),
+        RemoteFile("build/Plugin.js", "https://example.test/two"),
+    ]
+
+    with pytest.raises(FileConflictError, match="collide"):
+        installer.install(plugin, repository, files, AppState())
+
+
+def test_install_does_not_overwrite_unmanaged_files(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    target = plugin_dir / "plugin.js"
+    target.write_bytes(b"user file")
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    plugin = Plugin("stable-id", "A plugin")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+
+    with pytest.raises(FileConflictError, match="not managed"):
+        installer.install(
+            plugin,
+            repository,
+            [RemoteFile("dist/plugin.js", "https://example.test/plugin")],
+            AppState(),
+        )
+
+    assert target.read_bytes() == b"user file"
+
+
+def test_download_failure_leaves_no_partial_install(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FailingDownloader())
+    plugin = Plugin("stable-id", "A plugin")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    files = [
+        RemoteFile("first.js", "https://example.test/first"),
+        RemoteFile("second.js", "https://example.test/second"),
+    ]
+
+    with pytest.raises(OSError, match="network failed"):
+        installer.install(plugin, repository, files, AppState())
+
+    assert list(plugin_dir.glob("*.js")) == []
+
+
+def test_missing_provider_hash_does_not_block_install(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    plugin = Plugin("stable-id", "A plugin")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    remote_file = RemoteFile(
+        "plugin.js",
+        "https://example.test/plugin.js",
+        is_release=True,
+        release_tag="v1.2.3",
+    )
+
+    installation = installer.install(plugin, repository, [remote_file], AppState())
+
+    assert (plugin_dir / "plugin.js").exists()
+    assert installation.files[0].release_tag == "v1.2.3"
+    assert installation.files[0].sha256
+
+
+def test_matching_provider_hash_is_accepted(tmp_path: Path) -> None:
+    import hashlib
+
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    plugin = Plugin("stable-id", "A plugin")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    expected = hashlib.sha256(b"contents:plugin.js").hexdigest()
+    remote_file = RemoteFile(
+        "plugin.js",
+        "https://example.test/plugin.js",
+        is_release=True,
+        expected_sha256=expected,
+        release_tag="v1.2.3",
+    )
+
+    installation = installer.install(plugin, repository, [remote_file], AppState())
+
+    assert installation.files[0].sha256 == expected
+    assert installation.files[0].provider_sha256 == expected
+    assert installation.files[0].release_tag == "v1.2.3"
+
+
+def test_provided_provider_hash_mismatch_blocks_install(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, FakeDownloader())
+    plugin = Plugin("stable-id", "A plugin")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    remote_file = RemoteFile(
+        "plugin.js",
+        "https://example.test/plugin.js",
+        is_release=True,
+        expected_sha256="0" * 64,
+    )
+
+    with pytest.raises(PluginManagerError, match="SHA-256 checksum mismatch"):
+        installer.install(plugin, repository, [remote_file], AppState())
+
+    assert list(plugin_dir.glob("*.js")) == []
+
+
+@pytest.mark.parametrize("destination", ["../outside.js", "CON.js", "bad?.js"])
+def test_manifest_rejects_unsafe_destination_names(destination: str) -> None:
+    with pytest.raises(ValueError):
+        InstalledFile.from_dict({"source_path": "anything.js", "destination_name": destination})
