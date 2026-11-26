@@ -66,6 +66,24 @@ class PerPluginGitHub(GitHubClient):
         return len(body)
 
 
+class RenamedReleaseGitHub(PerPluginGitHub):
+    def list_files(
+        self,
+        repository: Repository,
+        *,
+        force: bool = False,
+        include_repository: bool = False,
+    ) -> list[RemoteFile]:
+        return [
+            RemoteFile(
+                "soft-guest-cap-calculator-v2.0.3.js",
+                "https://example.test/soft-guest-cap-calculator-v2.0.3.js",
+                is_release=True,
+                release_tag="v2.0.3",
+            )
+        ]
+
+
 class FailingStateStore(StateStore):
     def save(self, state: AppState) -> None:
         raise StateError("test state write failure")
@@ -118,6 +136,51 @@ def test_update_keeps_same_title_plugins_separate(tmp_path: Path) -> None:
     assert (plugin_dir / "plugin-a.js").read_bytes() == b"updated:plugin-a.js"
     assert (plugin_dir / "plugin-b.js").read_bytes() == b"updated:plugin-b.js"
     assert set(state.installations) == {"plugin-a", "plugin-b"}
+
+
+def test_update_follows_a_renamed_single_release_asset(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    old_destination = "openrct2_soft_guest_cap_calculator.js"
+    old_content = b"previous release"
+    (plugin_dir / old_destination).write_bytes(old_content)
+    plugin = Plugin("plugin-a", "Soft Guest Cap Calculator")
+    old_installation = Installation(
+        plugin_id=plugin.id,
+        name=plugin.name,
+        author="Sadret",
+        github_url="https://github.com/Sadret/openrct2-soft-guest-cap-calculator",
+        installed_at=1,
+        remote_updated_at=1,
+        files=(
+            InstalledFile(
+                source_path="openrct2-soft-guest-cap-calculator-2.0.2.js",
+                destination_name=old_destination,
+                is_release=True,
+                sha256=hashlib.sha256(old_content).hexdigest(),
+                release_tag="v2.0.2",
+            ),
+        ),
+    )
+    state = AppState(installations={plugin.id: old_installation})
+    manager = PluginManager(
+        plugin_dir,
+        StateStore(tmp_path / "state.json", plugin_dir),
+        state,
+        DuplicateTitleRegistry([plugin], tmp_path / "registry-cache.json"),
+        RenamedReleaseGitHub(tmp_path / "github-cache.json"),
+    )
+
+    updated, message = manager.update(plugin.id)[0]
+
+    new_destination = "soft-guest-cap-calculator-v2.0.3.js"
+    assert updated is not None
+    assert message == f"{plugin.name}: updated"
+    assert not (plugin_dir / old_destination).exists()
+    assert (plugin_dir / new_destination).read_bytes() == (
+        b"updated:soft-guest-cap-calculator-v2.0.3.js"
+    )
+    assert updated.files[0].release_tag == "v2.0.3"
 
 
 def test_install_rolls_back_files_and_state_when_manifest_save_fails(tmp_path: Path) -> None:

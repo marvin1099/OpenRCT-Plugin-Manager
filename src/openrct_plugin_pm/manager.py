@@ -195,8 +195,31 @@ class PluginManager:
                         retained.append(old_file)
                     else:
                         selected.append(match)
+                installed_release_files = [
+                    installed_file
+                    for installed_file in old_installation.files
+                    if installed_file.is_release
+                ]
+                available_release_files = [
+                    remote_file for remote_file in available_files if remote_file.is_release
+                ]
+                missing_release_files = [
+                    installed_file for installed_file in retained if installed_file.is_release
+                ]
+                if (
+                    len(installed_release_files) == 1
+                    and len(missing_release_files) == 1
+                    and len(available_release_files) == 1
+                ):
+                    # A single release asset can be safely tracked across a
+                    # publisher's versioned filename change.
+                    retained.remove(missing_release_files[0])
+                    selected.append(available_release_files[0])
                 if not selected:
-                    message = f"{old_installation.name}: none of its installed files are available"
+                    message = (
+                        f"{old_installation.name}: no installed JavaScript assets are currently "
+                        "published; kept existing files"
+                    )
                     results.append((None, message))
                     continue
 
