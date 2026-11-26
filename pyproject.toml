@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openrct-plugin-pm"
+description = "A safe command-line package manager for OpenRCT2 plugins"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+authors = [{ name = "Marvin" }]
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+openrct-plugin-pm = "openrct_plugin_pm.cli:main"
+orct-pldl = "openrct_plugin_pm.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "pytest>=8.3",
+    "ruff>=0.11",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openrct_plugin_pm"]
+
+[tool.hatch.version]
+path = "src/openrct_plugin_pm/__init__.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["B", "C4", "E", "F", "I", "PIE", "SIM", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+packages = ["openrct_plugin_pm"]
+strict = true
