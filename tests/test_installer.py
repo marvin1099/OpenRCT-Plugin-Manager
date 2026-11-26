@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,13 @@ class FailingDownloader:
         return len(b"staged")
 
 
+class PrivateModeDownloader(FakeDownloader):
+    def download_to(self, remote_file: RemoteFile, destination: Path) -> int:
+        size = super().download_to(remote_file, destination)
+        destination.chmod(0o600)
+        return size
+
+
 def test_install_uses_stable_ids_and_blocks_cross_plugin_filename_collision(
     tmp_path: Path,
 ) -> None:
@@ -43,6 +52,23 @@ def test_install_uses_stable_ids_and_blocks_cross_plugin_filename_collision(
         installer.install(second, repository, [second_file], state)
 
     assert (plugin_dir / "index.js").read_bytes() == b"contents:dist/index.js"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_install_makes_plugin_script_readable(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, PrivateModeDownloader())
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+    plugin = Plugin("stable-id", "A plugin")
+
+    installer.install(
+        plugin,
+        repository,
+        [RemoteFile("plugin.js", "https://example.test/plugin")],
+        AppState(),
+    )
+
+    assert stat.S_IMODE((plugin_dir / "plugin.js").stat().st_mode) == 0o644
 
 
 def test_remove_preserves_locally_modified_plugin_file(tmp_path: Path) -> None:

@@ -91,6 +91,7 @@ class PluginInstaller:
                         f"SHA-256 checksum mismatch for {remote_file.source_path}: "
                         f"expected {remote_file.expected_sha256}, got {digest}"
                     )
+                os.chmod(staged_path, 0o644)
                 installed_file = InstalledFile(
                     source_path=remote_file.source_path,
                     destination_name=destination,
