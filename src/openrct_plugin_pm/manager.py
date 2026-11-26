@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unicodedata import normalize
 
 from .errors import AmbiguousPluginError, PluginManagerError, PluginNotFoundError
@@ -11,7 +12,16 @@ from .github import GitHubClient
 from .hashing import sha256_file
 from .http_client import UrllibHttpClient
 from .installer import PluginInstaller
-from .models import AppState, DoctorReport, FileHealth, Installation, Plugin, RemoteFile, Repository
+from .models import (
+    AppState,
+    DoctorReport,
+    FileHealth,
+    Installation,
+    InstalledFile,
+    Plugin,
+    RemoteFile,
+    Repository,
+)
 from .registry import PluginRegistry
 from .storage import JsonCache, StateStore, default_cache_path, default_plugin_directory
 
@@ -161,7 +171,7 @@ class PluginManager:
             repository,
             list(files),
             self.state,
-            persist=self._save_installation,
+            persist=lambda installed: self._save_installation(installed, resolve_legacy=True),
         )
         return installation
 
@@ -251,9 +261,21 @@ class PluginManager:
         )
         return installation, preserved
 
-    def _save_installation(self, installation: Installation) -> None:
+    def _save_installation(
+        self,
+        installation: Installation,
+        *,
+        resolve_legacy: bool = False,
+    ) -> None:
         previous = self.state.installations.get(installation.plugin_id)
+        previous_unresolved = self.state.unresolved_legacy
         self.state.installations[installation.plugin_id] = installation
+        if resolve_legacy:
+            self.state.unresolved_legacy = [
+                item
+                for item in previous_unresolved
+                if not _legacy_record_covered_by_installation(item, installation)
+            ]
         try:
             self.state_store.save(self.state)
         except BaseException:
@@ -261,6 +283,7 @@ class PluginManager:
                 self.state.installations.pop(installation.plugin_id, None)
             else:
                 self.state.installations[installation.plugin_id] = previous
+            self.state.unresolved_legacy = previous_unresolved
             raise
 
     def _remove_installation(self, installation: Installation) -> None:
@@ -349,6 +372,34 @@ def _same_file_contents(previous: Installation, current: Installation) -> bool:
         and all(previous_hashes.values())
         and previous_hashes == current_hashes
     )
+
+
+def _legacy_record_covered_by_installation(
+    legacy: dict[str, Any],
+    installation: Installation,
+) -> bool:
+    if str(legacy.get("name") or "").casefold() != installation.name.casefold():
+        return False
+    raw_files = legacy.get("files")
+    if not isinstance(raw_files, list) or not raw_files:
+        return False
+
+    installed_files = {
+        _destination_key(item.destination_name): item.is_release for item in installation.files
+    }
+    for raw_file in raw_files:
+        if not isinstance(raw_file, dict):
+            return False
+        try:
+            legacy_file = InstalledFile.from_dict(raw_file)
+        except ValueError:
+            return False
+        if (
+            installed_files.get(_destination_key(legacy_file.destination_name))
+            != legacy_file.is_release
+        ):
+            return False
+    return True
 
 
 def _destination_key(name: str) -> str:

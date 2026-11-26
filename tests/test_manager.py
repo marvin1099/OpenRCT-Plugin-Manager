@@ -183,6 +183,34 @@ def test_update_follows_a_renamed_single_release_asset(tmp_path: Path) -> None:
     assert updated.files[0].release_tag == "v2.0.3"
 
 
+def test_explicit_install_resolves_matching_ambiguous_legacy_record(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugin = Plugin("benchwarmer-id", "openrct2-benchwarmer")
+    legacy_record = {
+        "name": plugin.name,
+        "files": [{"path": "benchwarmer.js", "clean_name": "benchwarmer.js", "release": True}],
+        "migration_status": "ambiguous",
+    }
+    state = AppState(unresolved_legacy=[legacy_record])
+    manager = PluginManager(
+        plugin_dir,
+        StateStore(tmp_path / "state.json", plugin_dir),
+        state,
+        DuplicateTitleRegistry([plugin], tmp_path / "registry-cache.json"),
+        PerPluginGitHub(tmp_path / "github-cache.json"),
+    )
+    repository = Repository("author", "repo", "main", "https://github.com/author/repo")
+
+    manager.install(
+        plugin,
+        repository,
+        [RemoteFile("benchwarmer.js", "https://example.test/benchwarmer.js", is_release=True)],
+    )
+
+    assert state.unresolved_legacy == []
+    assert state.installations[plugin.id].files[0].destination_name == "benchwarmer.js"
+
+
 def test_install_rolls_back_files_and_state_when_manifest_save_fails(tmp_path: Path) -> None:
     plugin_dir = tmp_path / "plugins"
     state = AppState()
