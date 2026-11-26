@@ -9,7 +9,6 @@ from openrct_plugin_pm.models import AppState, Installation, InstalledFile
 from openrct_plugin_pm.storage import JsonCache, StateStore, default_plugin_directory
 
 
-
 def test_default_plugin_directory_uses_xdg_path_when_it_does_not_exist(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -26,6 +25,20 @@ def test_default_plugin_directory_uses_xdg_path_when_it_does_not_exist(
 
     assert plugin_dir == config_home / "OpenRCT2" / "plugin"
     assert not plugin_dir.exists()
+
+
+def test_default_plugin_directory_ignores_relative_xdg_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openrct_plugin_pm.storage as storage
+
+    monkeypatch.setattr(storage.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("OPENRCT2_PLUGIN_DIR", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative-config")
+
+    assert default_plugin_directory() == tmp_path / ".config" / "OpenRCT2" / "plugin"
 
 
 def test_openrct2_plugin_directory_environment_override_takes_precedence(
