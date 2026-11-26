@@ -1,72 +1,134 @@
-# OpenRCT Plugin Downloader
+# OpenRCT2 Plugin PM
 
-A simple OpenRCT2 plugin package manager and downloader written in Python.
+A Python command-line package manager for plugins from the
+[OpenRCT2 Plugins index](https://openrct2plugins.org/). This rework uses the
+registry's stable plugin ID as the installation key, so plugins with identical
+titles remain distinct.
 
-- **Codeberg**: https://codeberg.org/marvin1099/OpenRCT-Plugin-PM  
-- **GitHub**: https://github.com/marvin1099/OpenRCT-Plugin-PM  
+## Requirements
 
-AI was used to help me make this.
+- Python 3.11 or newer
+- [`uv`](https://docs.astral.sh/uv/)
 
-## Description
+The manager uses only the Python standard library at runtime. `uv` installs the
+development tools, including Ruff and pytest.
 
-This script lets you search, install,  
-and manage OpenRCT2 plugins from the [OpenRCT2 Plugins](https://openrct2plugins.org/) database.  
-It uses the plugin API to find plugins and GitHub API to download them.
-
-## Installation
-
-1. Make sure Python is installed
-2. Download `orct-pldl.py` from [Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-PM/releases) or [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-PM/releases)
-3. Place the script in your OpenRCT2 plugin folder
-4. Run the script from within the plugin folder (this ensures config and downloaded files stay in the right place)
-5. On Linux, you use `cd "path/to/plugin/folder"` in you terminal to go to the folder 
-
-**Note:** On Windows, use `cd /d "path/to/plugin/folder"` in Command Prompt.
-
-## Usage
+## Development
 
 ```bash
-python orct-pldl.py [options]
+uv sync --all-groups
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
 ```
 
-### Search Options
-| Flag | Description |
-|------|-------------|
-| `-q <name>` | Search for plugins by name |
-| `-f <fields>` | Search fields: `n`=name, `d`=description, `a`=author, `s`=stars, `t`=tags |
-| `-n <num>` | Filter by number (stars, date) - use `g`/`b` in fields for greater/less than |
-| `-s <key>` | Sort results by: `n`=name, `s`=stars, `m`=submitted, `l`=last_updated, `r`=reverse |
-
-### Plugin Management
-| Flag | Description |
-|------|-------------|
-| `-i <name>` | Install a plugin (asks which files to download) |
-| `-r <name>` | Remove an installed plugin |
-| `-u` | Force update all plugins |
-| `-l` | List installed plugins |
-| `-o` | List all available plugins |
-
-### Other Options
-| Flag | Description |
-|------|-------------|
-| `-x` | Force refresh plugin index |
-| `-t` | Instant timeout (skips interactive prompts) |
-| `-d` | Ignore the ignore list |
-| `-g <url>` | Set custom ignore list URL |
-| `-c <file>` | Use custom config file |
-
-### Examples
+For a local editable install:
 
 ```bash
-# Search for "park" plugins
-orct-pldl.py -q park
-
-# Install a plugin
-orct-pldl.py -i ParkFenceManager
-
-# Update all plugins
-orct-pldl.py -u
-
-# List installed plugins
-orct-pldl.py -l
+uv run openrct-plugin-pm --help
 ```
+
+`uv run` also exposes the `orct-pldl` command name for compatibility with the
+old script. The root `orct-pldl.py` is a small launcher for a source checkout;
+the installed console command is preferred.
+
+## Choosing the plugin directory
+
+The manager uses `OPENRCT2_PLUGIN_DIR` when set. Otherwise it uses the
+platform-standard OpenRCT2 plugin path (respecting `XDG_CONFIG_HOME` on Linux),
+even if that directory does not exist yet. It never silently installs into the
+current working directory. You can override the target per invocation with
+`--plugin-dir`; installation creates the selected directory when needed.
+
+The install manifest is `.openrct-plugin-pm.json` in that directory. When that
+file does not exist, the manager will read an existing `orct-pldl.json` as a
+legacy manifest. It migrates a legacy install only when its title identifies
+exactly one registry plugin. Ambiguous or unmatched records are retained as
+unresolved and are never automatically updated or removed.
+
+## Commands
+
+```text
+openrct-plugin-pm search <words...>
+openrct-plugin-pm catalog
+openrct-plugin-pm installed
+openrct-plugin-pm doctor
+openrct-plugin-pm install <registry-id-or-title-text> [--include-repository] [--dry-run]
+openrct-plugin-pm update [registry-id-or-title-text]
+openrct-plugin-pm remove <registry-id-or-title-text>
+```
+
+Examples:
+
+```bash
+openrct-plugin-pm search park
+openrct-plugin-pm catalog --limit 20
+openrct-plugin-pm doctor
+openrct-plugin-pm install R_kgDOT67Vvw --all
+openrct-plugin-pm install R_kgDOT67Vvw --all --dry-run --json
+openrct-plugin-pm update
+openrct-plugin-pm remove R_kgDOT67Vvw
+```
+
+The shared options `--plugin-dir`, `--state-file`, `--cache-file`, `--timeout`,
+and `--json` can appear before or after the subcommand. `--json` emits structured
+results on stdout; errors are emitted as JSON on stderr. Update returns a
+nonzero status if any selected plugin fails, and cancelling an interactive
+selection returns status 2.
+
+The registry ID is displayed by `search` and `catalog`. `install` resolves a
+selector in this order: exact title, title prefix, then text contained anywhere
+in the title. It stops at the first tier with matches. One match is selected
+directly; multiple matches are listed and prompt for a choice on a terminal.
+Non-interactive runs report the matching IDs rather than guessing.
+
+`install` lists JavaScript assets from the latest GitHub release by default.
+Repository files—including build scripts—are excluded unless
+`--include-repository` is supplied. With that option, release assets are listed
+first, followed by JavaScript files from the repository's **default branch**.
+Use `--file NUMBER` (repeat as needed) or `--all` for non-interactive installs.
+`--dry-run` previews the selected files without downloading or changing the
+plugin directory. `--json --dry-run --all` is useful for inspecting a complete
+selection from scripts.
+If GitHub supplies a SHA-256 digest, the manager verifies it before installing.
+If no provider digest is available, installation continues; the manager still
+records a locally computed hash for later modification detection. A local hash
+does not prove that the plugin publisher is trustworthy.
+
+`update` and `remove` use the same ID/exact-title/prefix/substring matching
+order against installed plugins. Ambiguous matches prompt on a terminal and
+require an explicit ID in non-interactive or JSON mode.
+Updates include repository files when the existing installation already owns
+repository-sourced files, so installs made by older versions remain updateable.
+
+Downloads are staged before installation. File changes and manifest writes are
+committed together; if saving the manifest fails, the manager restores the
+previous files and in-memory state. It refuses to overwrite files owned by
+another plugin or unmanaged files in the destination. Updates preserve the
+selected file set, and `update --force` is required to replace a managed file
+that has been modified locally. Identical update content is reported as
+`already current`. Removal likewise preserves local edits rather than deleting
+them.
+
+`doctor` audits manifest-owned files without changing anything. It reports
+unchanged, modified, missing, or unverified files, along with unmanaged
+JavaScript files and unresolved legacy entries. A missing recorded hash is
+reported as unverified, not as a reason to block an install.
+
+## Design
+
+- `models.py`: registry, installation, and manifest data models.
+- `hashing.py`: streaming SHA-256 helpers shared by migration, install, and audit paths.
+- `registry.py` / `github.py`: adapters for the plugin index and GitHub.
+- `storage.py`: versioned state, legacy migration, and atomic JSON writes.
+- `manager.py`: lifecycle operations and read-only installation audit.
+- `installer.py`: file ownership checks, staging, collision prevention, and cleanup.
+- `manager.py` / `cli.py`: user-facing operations and command-line parsing.
+
+The API cache is stored in the platform's user cache directory. Network refresh
+failures do not replace a last-known-good cached response with an empty index.
+
+## License
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE).
