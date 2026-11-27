@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "openrct-plugin-pm"
+name = "openrct-plugin-manager"
 description = "A safe command-line package manager for OpenRCT2 plugins"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,8 +13,13 @@ dependencies = []
 dynamic = ["version"]
 
 [project.scripts]
+openrct-plugin-manager = "openrct_plugin_pm.cli:main"
 openrct-plugin-pm = "openrct_plugin_pm.cli:main"
 orct-pldl = "openrct_plugin_pm.cli:main"
+
+[project.urls]
+Repository = "https://github.com/marvin1099/OpenRCT-Plugin-Manager"
+Codeberg = "https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager"
 
 [dependency-groups]
 dev = [

@@ -1,9 +1,12 @@
-# OpenRCT2 Plugin PM
+# OpenRCT-Plugin-Manager
 
 A Python command-line package manager for plugins from the
 [OpenRCT2 Plugins index](https://openrct2plugins.org/). This rework uses the
 registry's stable plugin ID as the installation key, so plugins with identical
 titles remain distinct.
+
+Source: [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Manager) ·
+[Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager)
 
 ## Requirements
 
@@ -26,12 +29,12 @@ uv run mypy
 For a local editable install:
 
 ```bash
-uv run openrct-plugin-pm --help
+uv run openrct-plugin-manager --help
 ```
 
-`uv run` also exposes the `orct-pldl` command name for compatibility with the
-old script. The root `orct-pldl.py` is a small launcher for a source checkout;
-the installed console command is preferred.
+`openrct-plugin-pm` and `orct-pldl` remain command aliases for compatibility.
+The root `orct-pldl.py` is a small launcher for a source checkout; the
+`openrct-plugin-manager` command is preferred.
 
 ## Choosing the plugin directory
 
@@ -50,25 +53,25 @@ unresolved and are never automatically updated or removed.
 ## Commands
 
 ```text
-openrct-plugin-pm search <words...>
-openrct-plugin-pm catalog
-openrct-plugin-pm installed
-openrct-plugin-pm doctor
-openrct-plugin-pm install <registry-id-or-title-text> [--include-repository] [--dry-run]
-openrct-plugin-pm update [registry-id-or-title-text]
-openrct-plugin-pm remove <registry-id-or-title-text>
+openrct-plugin-manager search <words...>
+openrct-plugin-manager catalog
+openrct-plugin-manager installed
+openrct-plugin-manager doctor
+openrct-plugin-manager install <registry-id-or-title-text> [--include-repository] [--dry-run]
+openrct-plugin-manager update [registry-id-or-title-text]
+openrct-plugin-manager remove <registry-id-or-title-text>
 ```
 
 Examples:
 
 ```bash
-openrct-plugin-pm search park
-openrct-plugin-pm catalog --limit 20
-openrct-plugin-pm doctor
-openrct-plugin-pm install R_kgDOT67Vvw --all
-openrct-plugin-pm install R_kgDOT67Vvw --all --dry-run --json
-openrct-plugin-pm update
-openrct-plugin-pm remove R_kgDOT67Vvw
+openrct-plugin-manager search park
+openrct-plugin-manager catalog --limit 20
+openrct-plugin-manager doctor
+openrct-plugin-manager install R_kgDOT67Vvw --all
+openrct-plugin-manager install R_kgDOT67Vvw --all --dry-run --json
+openrct-plugin-manager update
+openrct-plugin-manager remove R_kgDOT67Vvw
 ```
 
 The shared options `--plugin-dir`, `--state-file`, `--cache-file`, `--timeout`,

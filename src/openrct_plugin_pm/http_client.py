@@ -48,7 +48,8 @@ class UrllibHttpClient:
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
         self.user_agent = (
-            f"OpenRCT-Plugin-PM/{__version__} (+https://github.com/marvin1099/OpenRCT-Plugin-PM)"
+            f"OpenRCT-Plugin-Manager/{__version__} "
+            "(+https://github.com/marvin1099/OpenRCT-Plugin-Manager)"
         )
 
     def get_json(self, url: str) -> Any:

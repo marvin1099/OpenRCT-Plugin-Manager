@@ -22,7 +22,7 @@ from .storage import default_plugin_directory
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="openrct-plugin-pm",
+        prog="openrct-plugin-manager",
         description="Search, install, update, and remove OpenRCT2 plugins.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
