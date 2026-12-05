@@ -17,6 +17,16 @@ Source: [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Manager) ·
 The manager uses only the Python standard library at runtime. `uv` installs the
 development tools, including Ruff and pytest.
 
+## Installing a release
+
+The wheel is pure Python and works on Linux, macOS, and Windows with Python
+3.11 or newer. Download it from [GitHub Releases](https://github.com/marvin1099/OpenRCT-Plugin-Manager/releases)
+and install it with:
+
+```bash
+python -m pip install ./openrct_plugin_manager-1.0.0-py3-none-any.whl
+```
+
 ## Development
 
 ```bash
