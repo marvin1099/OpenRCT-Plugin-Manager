@@ -198,33 +198,49 @@ class PluginManager:
                 )
                 by_key = {remote_file.key: remote_file for remote_file in available_files}
                 selected: list[RemoteFile] = []
+                selected_keys: set[tuple[bool, str, str | None]] = set()
                 retained = []
                 for old_file in old_installation.files:
-                    match = by_key.get(old_file.key)
+                    if old_file.archive_member_path:
+                        asset_key = (old_file.is_release, old_file.source_path, None)
+                        match = by_key.get(asset_key)
+                    else:
+                        match = by_key.get(old_file.key)
                     if match is None:
                         retained.append(old_file)
-                    else:
+                    elif match.key not in selected_keys:
                         selected.append(match)
-                installed_release_files = [
-                    installed_file
+                        selected_keys.add(match.key)
+                installed_release_assets = {
+                    installed_file.source_path
                     for installed_file in old_installation.files
                     if installed_file.is_release
-                ]
+                }
                 available_release_files = [
                     remote_file for remote_file in available_files if remote_file.is_release
                 ]
-                missing_release_files = [
-                    installed_file for installed_file in retained if installed_file.is_release
-                ]
+                missing_release_assets = {
+                    installed_file.source_path
+                    for installed_file in retained
+                    if installed_file.is_release
+                }
                 if (
-                    len(installed_release_files) == 1
-                    and len(missing_release_files) == 1
+                    len(installed_release_assets) == 1
+                    and len(missing_release_assets) == 1
                     and len(available_release_files) == 1
                 ):
                     # A single release asset can be safely tracked across a
                     # publisher's versioned filename change.
-                    retained.remove(missing_release_files[0])
-                    selected.append(available_release_files[0])
+                    missing_asset = next(iter(missing_release_assets))
+                    retained = [
+                        item
+                        for item in retained
+                        if not (item.is_release and item.source_path == missing_asset)
+                    ]
+                    replacement = available_release_files[0]
+                    if replacement.key not in selected_keys:
+                        selected.append(replacement)
+                        selected_keys.add(replacement.key)
                 if not selected:
                     message = (
                         f"{old_installation.name}: no installed JavaScript assets are currently "

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -84,9 +86,51 @@ class RenamedReleaseGitHub(PerPluginGitHub):
         ]
 
 
+class ArchiveReleaseGitHub(PerPluginGitHub):
+    def __init__(
+        self,
+        cache_path: Path,
+        archive: bytes,
+        asset_name: str = "plugin-v2.zip",
+    ) -> None:
+        super().__init__(cache_path)
+        self.archive = archive
+        self.asset_name = asset_name
+
+    def list_files(
+        self,
+        repository: Repository,
+        *,
+        force: bool = False,
+        include_repository: bool = False,
+    ) -> list[RemoteFile]:
+        del repository, force, include_repository
+        return [
+            RemoteFile(
+                self.asset_name,
+                f"https://example.test/{self.asset_name}",
+                is_release=True,
+                release_tag="v2",
+                is_archive=True,
+            )
+        ]
+
+    def download_to(self, remote_file: RemoteFile, destination: Path) -> int:
+        del remote_file
+        destination.write_bytes(self.archive)
+        return len(self.archive)
+
+
 class FailingStateStore(StateStore):
     def save(self, state: AppState) -> None:
         raise StateError("test state write failure")
+
+
+def _zip_bytes(name: str, content: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(name, content)
+    return buffer.getvalue()
 
 
 def test_update_keeps_same_title_plugins_separate(tmp_path: Path) -> None:
@@ -181,6 +225,108 @@ def test_update_follows_a_renamed_single_release_asset(tmp_path: Path) -> None:
         b"updated:soft-guest-cap-calculator-v2.0.3.js"
     )
     assert updated.files[0].release_tag == "v2.0.3"
+
+
+def test_update_tracks_and_replaces_files_from_a_renamed_release_archive(
+    tmp_path: Path,
+) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    old_content = b"old plugin"
+    (plugin_dir / "plugin.js").write_bytes(old_content)
+    plugin = Plugin("plugin-a", "Example")
+    old_installation = Installation(
+        plugin_id=plugin.id,
+        name=plugin.name,
+        author="",
+        github_url="https://github.com/plugin-a/repo",
+        installed_at=1,
+        remote_updated_at=1,
+        files=(
+            InstalledFile(
+                source_path="plugin-v1.zip",
+                destination_name="plugin.js",
+                is_release=True,
+                sha256=hashlib.sha256(old_content).hexdigest(),
+                release_tag="v1",
+                archive_member_path="dist/plugin.js",
+            ),
+        ),
+    )
+    state = AppState(installations={plugin.id: old_installation})
+    state_file = tmp_path / "state.json"
+    manager = PluginManager(
+        plugin_dir,
+        StateStore(state_file, plugin_dir),
+        state,
+        DuplicateTitleRegistry([plugin], tmp_path / "registry-cache.json"),
+        ArchiveReleaseGitHub(
+            tmp_path / "github-cache.json",
+            _zip_bytes("dist/plugin.js", b"new plugin"),
+        ),
+    )
+
+    updated, message = manager.update(plugin.id)[0]
+
+    assert updated is not None
+    assert message == "Example: updated"
+    assert (plugin_dir / "plugin.js").read_bytes() == b"new plugin"
+    assert updated.files[0].source_path == "plugin-v2.zip"
+    assert updated.files[0].archive_member_path == "dist/plugin.js"
+    assert updated.files[0].release_tag == "v2"
+    reloaded = StateStore(state_file, plugin_dir).load().installations[plugin.id]
+    assert reloaded.files[0].archive_member_path == "dist/plugin.js"
+
+
+def test_update_removes_files_dropped_from_a_release_archive(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    current_files = {
+        "plugin.js": b"old plugin",
+        "retired.js": b"retired plugin",
+    }
+    for name, content in current_files.items():
+        (plugin_dir / name).write_bytes(content)
+    plugin = Plugin("plugin-a", "Example")
+    old_installation = Installation(
+        plugin_id=plugin.id,
+        name=plugin.name,
+        author="",
+        github_url="https://github.com/plugin-a/repo",
+        installed_at=1,
+        remote_updated_at=1,
+        files=tuple(
+            InstalledFile(
+                source_path="plugin-bundle.zip",
+                destination_name=name,
+                is_release=True,
+                sha256=hashlib.sha256(content).hexdigest(),
+                release_tag="v1",
+                archive_member_path=f"dist/{name}",
+            )
+            for name, content in current_files.items()
+        ),
+    )
+    state = AppState(installations={plugin.id: old_installation})
+    manager = PluginManager(
+        plugin_dir,
+        StateStore(tmp_path / "state.json", plugin_dir),
+        state,
+        DuplicateTitleRegistry([plugin], tmp_path / "registry-cache.json"),
+        ArchiveReleaseGitHub(
+            tmp_path / "github-cache.json",
+            _zip_bytes("dist/plugin.js", b"new plugin"),
+            asset_name="plugin-bundle.zip",
+        ),
+    )
+
+    updated, message = manager.update(plugin.id)[0]
+
+    assert updated is not None
+    assert message == "Example: updated"
+    assert (plugin_dir / "plugin.js").read_bytes() == b"new plugin"
+    assert not (plugin_dir / "retired.js").exists()
+    assert [item.destination_name for item in updated.files] == ["plugin.js"]
 
 
 def test_explicit_install_resolves_matching_ambiguous_legacy_record(tmp_path: Path) -> None:

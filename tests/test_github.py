@@ -114,6 +114,10 @@ def test_release_listing_preserves_tag_and_optional_sha256(tmp_path: Path) -> No
                         "name": "no-digest.js",
                         "browser_download_url": "https://example.test/no-digest.js",
                     },
+                    {
+                        "name": "bundle.zip",
+                        "browser_download_url": "https://example.test/bundle.zip",
+                    },
                 ],
             }
         }
@@ -127,3 +131,5 @@ def test_release_listing_preserves_tag_and_optional_sha256(tmp_path: Path) -> No
     assert files[0].expected_sha256 == expected_hash
     assert files[1].release_tag == "v1.2.3"
     assert files[1].expected_sha256 is None
+    assert files[2].is_archive is True
+    assert files[2].destination_name == "bundle.zip"

@@ -71,10 +71,11 @@ class GitHubClient:
                             is_release=True,
                             expected_sha256=self._parse_sha256_digest(asset.get("digest")),
                             release_tag=release_tag,
+                            is_archive=str(asset.get("name") or "").casefold().endswith(".zip"),
                         )
                         for asset in assets
                         if isinstance(asset, dict)
-                        and str(asset.get("name") or "").lower().endswith(".js")
+                        and str(asset.get("name") or "").casefold().endswith((".js", ".zip"))
                         and asset.get("browser_download_url")
                     )
 

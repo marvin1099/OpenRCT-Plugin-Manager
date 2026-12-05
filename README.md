@@ -6,7 +6,8 @@ registry's stable plugin ID as the installation key, so plugins with identical
 titles remain distinct.
 
 Source: [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Manager) ·
-[Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager)
+[Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager) ·
+[Changelog](CHANGELOG.md)
 
 ## Requirements
 
@@ -86,10 +87,13 @@ in the title. It stops at the first tier with matches. One match is selected
 directly; multiple matches are listed and prompt for a choice on a terminal.
 Non-interactive runs report the matching IDs rather than guessing.
 
-`install` lists JavaScript assets from the latest GitHub release by default.
-Repository files—including build scripts—are excluded unless
-`--include-repository` is supplied. With that option, release assets are listed
-first, followed by JavaScript files from the repository's **default branch**.
+`install` lists JavaScript and ZIP assets from the latest GitHub release by
+default. Selecting a ZIP installs its JavaScript members only; paths are safely
+flattened to filenames, and unsafe entries, duplicate names, or collisions with
+other files are rejected. Provider checksums are verified against the downloaded
+archive before extraction. Repository files—including build scripts—are excluded
+unless `--include-repository` is supplied. With that option, release assets are
+listed first, followed by JavaScript files from the repository's **default branch**.
 Use `--file NUMBER` (repeat as needed) or `--all` for non-interactive installs.
 `--dry-run` previews the selected files without downloading or changing the
 plugin directory. `--json --dry-run --all` is useful for inspecting a complete

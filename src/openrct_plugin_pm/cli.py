@@ -290,6 +290,8 @@ def _install(
                 source = (
                     f"release {remote_file.release_tag}" if remote_file.release_tag else "release"
                 )
+                if remote_file.is_archive:
+                    source += "; ZIP archive"
                 checksum = (
                     f"; SHA-256 {remote_file.expected_sha256}"
                     if remote_file.expected_sha256
@@ -298,9 +300,12 @@ def _install(
                 source += checksum
             else:
                 source = "repository"
-            print(
-                f"  {index}. {remote_file.source_path} [{source}] -> {remote_file.destination_name}"
+            destination = (
+                "extracts JavaScript files"
+                if remote_file.is_archive
+                else remote_file.destination_name
             )
+            print(f"  {index}. {remote_file.source_path} [{source}] -> {destination}")
 
     selected = _select_files(
         available,
@@ -461,7 +466,10 @@ def _print_installed(manager: PluginManager, *, json_output: bool = False) -> No
                 source = "release"
             else:
                 source = "repository"
-            print(f"  {item.destination_name} <- {item.source_path} [{source}]")
+            source_path = item.source_path
+            if item.archive_member_path:
+                source_path += f"!/{item.archive_member_path}"
+            print(f"  {item.destination_name} <- {source_path} [{source}]")
     for legacy in manager.state.unresolved_legacy:
         name = str(legacy.get("name") or "Unknown plugin")
         reason = str(legacy.get("migration_status") or "unresolved")
@@ -503,8 +511,9 @@ def _plugin_data(plugin: Plugin) -> dict[str, object]:
 def _remote_file_data(remote_file: RemoteFile) -> dict[str, object]:
     return {
         "source_path": remote_file.source_path,
-        "destination_name": remote_file.destination_name,
+        "destination_name": None if remote_file.is_archive else remote_file.destination_name,
         "is_release": remote_file.is_release,
+        "is_archive": remote_file.is_archive,
         "release_tag": remote_file.release_tag,
         "expected_sha256": remote_file.expected_sha256,
         "download_url": remote_file.download_url,

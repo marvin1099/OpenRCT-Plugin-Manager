@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import stat
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -31,6 +34,24 @@ class PrivateModeDownloader(FakeDownloader):
         size = super().download_to(remote_file, destination)
         destination.chmod(0o600)
         return size
+
+
+class ArchiveDownloader:
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    def download_to(self, remote_file: RemoteFile, destination: Path) -> int:
+        del remote_file
+        destination.write_bytes(self.content)
+        return len(self.content)
+
+
+def _zip_bytes(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
 
 
 def test_install_uses_stable_ids_and_blocks_cross_plugin_filename_collision(
@@ -193,6 +214,118 @@ def test_provided_provider_hash_mismatch_blocks_install(tmp_path: Path) -> None:
         installer.install(plugin, repository, [remote_file], AppState())
 
     assert list(plugin_dir.glob("*.js")) == []
+
+
+def test_install_extracts_only_javascript_from_release_zip(tmp_path: Path) -> None:
+    archive = _zip_bytes(
+        {
+            "OpenRCT2-NameGenerator.js": b"plugin script",
+            "README.txt": b"documentation",
+            "docs/example.js.txt": b"not a JavaScript file",
+        }
+    )
+    expected_archive_hash = hashlib.sha256(archive).hexdigest()
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, ArchiveDownloader(archive))
+    plugin = Plugin("stable-id", "Name Generator")
+    repository = Repository("owner", "repo", "main", "https://github.com/owner/repo")
+
+    installation = installer.install(
+        plugin,
+        repository,
+        [
+            RemoteFile(
+                "NameGenerator-v1.zip",
+                "https://example.test/NameGenerator-v1.zip",
+                is_release=True,
+                expected_sha256=expected_archive_hash,
+                release_tag="v1",
+                is_archive=True,
+            )
+        ],
+        AppState(),
+    )
+
+    installed_file = installation.files[0]
+    assert (plugin_dir / "OpenRCT2-NameGenerator.js").read_bytes() == b"plugin script"
+    assert installed_file.source_path == "NameGenerator-v1.zip"
+    assert installed_file.archive_member_path == "OpenRCT2-NameGenerator.js"
+    assert installed_file.provider_sha256 == expected_archive_hash
+    assert installed_file.release_tag == "v1"
+    assert InstalledFile.from_dict(installed_file.to_dict()) == installed_file
+    assert not (plugin_dir / "README.txt").exists()
+
+
+def test_install_rejects_unsafe_zip_member_paths(tmp_path: Path) -> None:
+    archive = _zip_bytes({"../outside.js": b"unsafe"})
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, ArchiveDownloader(archive))
+
+    with pytest.raises(PluginManagerError, match="unsafe path"):
+        installer.install(
+            Plugin("stable-id", "A plugin"),
+            Repository("owner", "repo", "main", "https://github.com/owner/repo"),
+            [
+                RemoteFile(
+                    "plugin.zip",
+                    "https://example.test/plugin.zip",
+                    is_release=True,
+                    is_archive=True,
+                )
+            ],
+            AppState(),
+        )
+
+    assert not (tmp_path / "outside.js").exists()
+    assert list(plugin_dir.glob("*.js")) == []
+
+
+def test_install_rejects_symlink_entries_in_release_zip(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        symlink = zipfile.ZipInfo("plugin.js")
+        symlink.create_system = 3
+        symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(symlink, "target.js")
+    plugin_dir = tmp_path / "plugins"
+    installer = PluginInstaller(plugin_dir, ArchiveDownloader(buffer.getvalue()))
+
+    with pytest.raises(PluginManagerError, match="symlink"):
+        installer.install(
+            Plugin("stable-id", "A plugin"),
+            Repository("owner", "repo", "main", "https://github.com/owner/repo"),
+            [
+                RemoteFile(
+                    "plugin.zip",
+                    "https://example.test/plugin.zip",
+                    is_release=True,
+                    is_archive=True,
+                )
+            ],
+            AppState(),
+        )
+
+    assert list(plugin_dir.glob("*.js")) == []
+
+
+def test_install_rejects_duplicate_zip_member_filenames(tmp_path: Path) -> None:
+    archive = _zip_bytes({"one/plugin.js": b"first", "two/plugin.js": b"second"})
+    installer = PluginInstaller(tmp_path / "plugins", ArchiveDownloader(archive))
+
+    with pytest.raises(FileConflictError, match="multiple JavaScript files"):
+        installer.install(
+            Plugin("stable-id", "A plugin"),
+            Repository("owner", "repo", "main", "https://github.com/owner/repo"),
+            [
+                RemoteFile(
+                    "plugin.zip",
+                    "https://example.test/plugin.zip",
+                    is_release=True,
+                    is_archive=True,
+                )
+            ],
+            AppState(),
+        )
 
 
 @pytest.mark.parametrize("destination", ["../outside.js", "CON.js", "bad?.js"])

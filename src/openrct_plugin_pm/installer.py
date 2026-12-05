@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import stat
+import struct
 import tempfile
 import time
+import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Protocol
 from unicodedata import normalize
 
@@ -16,6 +19,10 @@ from .errors import FileConflictError, PluginManagerError
 from .hashing import sha256_file
 from .models import AppState, Installation, InstalledFile, Plugin, RemoteFile, Repository
 from .storage import atomic_write
+
+_MAX_ARCHIVE_JS_BYTES = 64 * 1024 * 1024
+_MAX_ARCHIVE_MEMBERS = 4096
+_ARCHIVE_READ_CHUNK_BYTES = 64 * 1024
 
 
 class FileDownloader(Protocol):
@@ -45,62 +52,80 @@ class PluginInstaller:
             raise PluginManagerError(f"No JavaScript files selected for {plugin.name}")
         self.plugin_dir.mkdir(parents=True, exist_ok=True)
 
-        by_destination: dict[str, RemoteFile] = {}
-        destination_keys: dict[str, str] = {}
-        for remote_file in selected_files:
-            destination = remote_file.destination_name
-            destination_key = _destination_key(destination)
-            if destination_key in destination_keys:
-                previous_name = destination_keys[destination_key]
-                previous = by_destination[previous_name]
-                raise FileConflictError(
-                    f"Two selected files would collide as {destination!r}: "
-                    f"{previous.source_path!r} and {remote_file.source_path!r}"
-                )
-            destination_keys[destination_key] = destination
-            by_destination[destination] = remote_file
-
-        self._check_file_ownership(plugin.id, by_destination, state, existing, force=force)
         with tempfile.TemporaryDirectory(
             prefix=".openrct-plugin-pm-",
             dir=self.plugin_dir,
         ) as temporary_directory:
             staging_dir = Path(temporary_directory)
             staged: dict[str, tuple[Path, InstalledFile]] = {}
-            for index, (destination, remote_file) in enumerate(by_destination.items()):
-                staged_path = staging_dir / f"download-{index}"
-                self.downloader.download_to(remote_file, staged_path)
-                if not staged_path.is_file():
+            by_destination: dict[str, RemoteFile] = {}
+            destination_keys: dict[str, str] = {}
+            for index, remote_file in enumerate(selected_files):
+                download_path = staging_dir / f"download-{index}"
+                self.downloader.download_to(remote_file, download_path)
+                if not download_path.is_file():
                     raise PluginManagerError(
                         f"Downloader did not create a file for {remote_file.source_path}"
                     )
-                if staged_path.stat().st_size == 0:
+                if download_path.stat().st_size == 0:
                     raise PluginManagerError(
                         f"Downloaded an empty file for {plugin.name}: {remote_file.source_path}"
                     )
-                digest = sha256_file(staged_path)
-                if digest is None:
+                source_digest = sha256_file(download_path)
+                if source_digest is None:
                     raise PluginManagerError(
                         f"Could not read staged download for {remote_file.source_path}"
                     )
                 if (
                     remote_file.expected_sha256 is not None
-                    and digest != remote_file.expected_sha256.casefold()
+                    and source_digest != remote_file.expected_sha256.casefold()
                 ):
                     raise PluginManagerError(
                         f"SHA-256 checksum mismatch for {remote_file.source_path}: "
-                        f"expected {remote_file.expected_sha256}, got {digest}"
+                        f"expected {remote_file.expected_sha256}, got {source_digest}"
                     )
-                os.chmod(staged_path, 0o644)
-                installed_file = InstalledFile(
-                    source_path=remote_file.source_path,
-                    destination_name=destination,
-                    is_release=remote_file.is_release,
-                    sha256=digest,
-                    release_tag=remote_file.release_tag,
-                    provider_sha256=remote_file.expected_sha256,
-                )
-                staged[destination] = (staged_path, installed_file)
+
+                if remote_file.is_archive:
+                    prepared_files = _extract_archive(
+                        remote_file,
+                        download_path,
+                        staging_dir,
+                        index,
+                    )
+                else:
+                    prepared_files = [
+                        (
+                            remote_file.destination_name,
+                            download_path,
+                            InstalledFile(
+                                source_path=remote_file.source_path,
+                                destination_name=remote_file.destination_name,
+                                is_release=remote_file.is_release,
+                                sha256=source_digest,
+                                release_tag=remote_file.release_tag,
+                                provider_sha256=remote_file.expected_sha256,
+                            ),
+                        )
+                    ]
+
+                for destination, staged_path, installed_file in prepared_files:
+                    destination_key = _destination_key(destination)
+                    if destination_key in destination_keys:
+                        previous_name = destination_keys[destination_key]
+                        previous = by_destination[previous_name]
+                        raise FileConflictError(
+                            f"Two selected files would collide as {destination!r}: "
+                            f"{previous.source_path!r} and {remote_file.source_path!r}"
+                        )
+                    destination_keys[destination_key] = destination
+                    by_destination[destination] = remote_file
+                    os.chmod(staged_path, 0o644)
+                    staged[destination] = (staged_path, installed_file)
+
+            if not staged:
+                raise PluginManagerError(f"No JavaScript files found for {plugin.name}")
+
+            self._check_file_ownership(plugin.id, by_destination, state, existing, force=force)
 
             selected_destinations = set(staged)
             selected_keys = {_destination_key(name) for name in selected_destinations}
@@ -261,6 +286,139 @@ class PluginInstaller:
                 # Keep tracking modified files and unusual filesystem entries.
                 keep_managed.append(item)
         return keep_managed
+
+
+def _extract_archive(
+    remote_file: RemoteFile,
+    archive_path: Path,
+    staging_dir: Path,
+    archive_index: int,
+) -> list[tuple[str, Path, InstalledFile]]:
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            members = archive.infolist()
+            if len(members) > _MAX_ARCHIVE_MEMBERS:
+                raise PluginManagerError(
+                    f"ZIP release asset {remote_file.source_path} has too many entries"
+                )
+
+            javascript_members: list[tuple[zipfile.ZipInfo, str, str]] = []
+            declared_size = 0
+            destination_keys: set[str] = set()
+            for member in members:
+                normalized_path = member.filename.replace("\\", "/")
+                path = PurePosixPath(normalized_path)
+                first_component = normalized_path.split("/", maxsplit=1)[0]
+                if (
+                    path.is_absolute()
+                    or any(part == ".." for part in path.parts)
+                    or ":" in first_component
+                ):
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} contains an unsafe path"
+                    )
+
+                mode = member.external_attr >> 16
+                file_type = stat.S_IFMT(mode)
+                if stat.S_ISLNK(mode):
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} contains a symlink"
+                    )
+                if member.is_dir() or path.suffix.casefold() != ".js":
+                    continue
+                if file_type and file_type != stat.S_IFREG:
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} contains a non-file "
+                        "JavaScript entry"
+                    )
+                if member.flag_bits & 0x1:
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} contains an encrypted file"
+                    )
+                if member.file_size == 0:
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} contains an empty "
+                        f"JavaScript file: {path.name}"
+                    )
+
+                destination = RemoteFile(path.name, "").destination_name
+                destination_key = _destination_key(destination)
+                if destination_key in destination_keys:
+                    raise FileConflictError(
+                        f"ZIP release asset {remote_file.source_path} contains multiple "
+                        f"JavaScript files named {destination!r}"
+                    )
+                destination_keys.add(destination_key)
+                declared_size += member.file_size
+                if declared_size > _MAX_ARCHIVE_JS_BYTES:
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} expands beyond the "
+                        f"{_MAX_ARCHIVE_JS_BYTES}-byte JavaScript limit"
+                    )
+                javascript_members.append((member, path.as_posix(), destination))
+
+            if not javascript_members:
+                raise PluginManagerError(
+                    f"ZIP release asset {remote_file.source_path} contains no JavaScript files"
+                )
+
+            prepared: list[tuple[str, Path, InstalledFile]] = []
+            written_total = 0
+            for member_index, (member, member_path, destination) in enumerate(javascript_members):
+                staged_path = staging_dir / f"archive-{archive_index}-{member_index}"
+                written_file = 0
+                with archive.open(member) as source, staged_path.open("wb") as target:
+                    while chunk := source.read(_ARCHIVE_READ_CHUNK_BYTES):
+                        written_file += len(chunk)
+                        written_total += len(chunk)
+                        if written_file > member.file_size or written_total > _MAX_ARCHIVE_JS_BYTES:
+                            raise PluginManagerError(
+                                f"ZIP release asset {remote_file.source_path} expands beyond "
+                                f"the {_MAX_ARCHIVE_JS_BYTES}-byte JavaScript limit"
+                            )
+                        target.write(chunk)
+                if written_file != member.file_size:
+                    raise PluginManagerError(
+                        f"ZIP release asset {remote_file.source_path} has a truncated "
+                        "JavaScript file"
+                    )
+                digest = sha256_file(staged_path)
+                if digest is None:
+                    raise PluginManagerError(
+                        f"Could not read extracted file {member_path} from "
+                        f"{remote_file.source_path}"
+                    )
+                prepared.append(
+                    (
+                        destination,
+                        staged_path,
+                        InstalledFile(
+                            source_path=remote_file.source_path,
+                            destination_name=destination,
+                            is_release=remote_file.is_release,
+                            sha256=digest,
+                            release_tag=remote_file.release_tag,
+                            provider_sha256=remote_file.expected_sha256,
+                            archive_member_path=member_path,
+                        ),
+                    )
+                )
+            return prepared
+    except PluginManagerError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        OSError,
+        RuntimeError,
+        EOFError,
+        NotImplementedError,
+        ValueError,
+        struct.error,
+        zlib.error,
+    ) as exc:
+        raise PluginManagerError(
+            f"Could not read ZIP release asset {remote_file.source_path}: {exc}"
+        ) from exc
 
 
 @contextmanager

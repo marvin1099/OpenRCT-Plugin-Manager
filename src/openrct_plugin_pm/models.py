@@ -70,7 +70,7 @@ class Repository:
 
 @dataclass(frozen=True, slots=True)
 class RemoteFile:
-    """A selectable JavaScript file from a release or the repository tree."""
+    """A selectable JavaScript file or ZIP bundle from a release or repository tree."""
 
     source_path: str
     download_url: str
@@ -78,10 +78,11 @@ class RemoteFile:
     api_blob: bool = False
     expected_sha256: str | None = None
     release_tag: str | None = None
+    is_archive: bool = False
 
     @property
-    def key(self) -> tuple[bool, str]:
-        return self.is_release, self.source_path
+    def key(self) -> tuple[bool, str, str | None]:
+        return self.is_release, self.source_path, None
 
     @property
     def destination_name(self) -> str:
@@ -100,10 +101,11 @@ class InstalledFile:
     sha256: str | None
     release_tag: str | None = None
     provider_sha256: str | None = None
+    archive_member_path: str | None = None
 
     @property
-    def key(self) -> tuple[bool, str]:
-        return self.is_release, self.source_path
+    def key(self) -> tuple[bool, str, str | None]:
+        return self.is_release, self.source_path, self.archive_member_path
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> InstalledFile:
@@ -121,6 +123,9 @@ class InstalledFile:
             sha256=str(data["sha256"]) if data.get("sha256") else None,
             release_tag=str(data["release_tag"]) if data.get("release_tag") else None,
             provider_sha256=(str(data["provider_sha256"]) if data.get("provider_sha256") else None),
+            archive_member_path=(
+                str(data["archive_member_path"]) if data.get("archive_member_path") else None
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -131,6 +136,7 @@ class InstalledFile:
             "sha256": self.sha256,
             "release_tag": self.release_tag,
             "provider_sha256": self.provider_sha256,
+            "archive_member_path": self.archive_member_path,
         }
 
 
