@@ -28,6 +28,8 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-groups
       - run: uv run --locked pytest -q
+      - run: uv run --locked python scripts/build_zipapp.py
+      - run: uv run --locked python dist/openrct-plugin-manager.pyz --version
       - run: uv run --locked ruff check .
       - run: uv run --locked ruff format --check .
       - run: uv run --locked mypy
@@ -47,8 +49,9 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --locked --all-groups
       - run: uv build
+      - run: uv run --locked python scripts/build_zipapp.py
       - uses: actions/upload-artifact@v7
         with:
-          name: python-distributions
+          name: release-artifacts
           path: dist/
           if-no-files-found: error

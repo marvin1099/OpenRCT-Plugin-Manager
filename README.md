@@ -1,150 +1,135 @@
 # OpenRCT-Plugin-Manager
 
-A Python command-line package manager for plugins from the
-[OpenRCT2 Plugins index](https://openrct2plugins.org/). This rework uses the
-registry's stable plugin ID as the installation key, so plugins with identical
-titles remain distinct.
+Find, install, update, and remove plugins for OpenRCT2 from the
+[OpenRCT2 Plugins index](https://openrct2plugins.org/). The manager runs in a
+terminal and keeps track of the files it installs, so it can update or remove
+them later.
 
-Source: [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Manager) ·
+[GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Manager) ·
 [Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager) ·
-[Changelog](CHANGELOG.md)
+[Release notes](CHANGELOG.md)
 
-## Requirements
+## What you need
 
 - Python 3.11 or newer
-- [`uv`](https://docs.astral.sh/uv/)
+- An internet connection to search for and download plugins
 
-The manager uses only the Python standard library at runtime. `uv` installs the
-development tools, including Ruff and pytest.
+The manager has no extra Python packages to install. OpenRCT2 does not need to
+be running while you use the manager, but you need the game to play with the
+plugins you install.
 
-## Installing a release
+## Install
 
-The wheel is pure Python and works on Linux, macOS, and Windows with Python
-3.11 or newer. Download it from [GitHub Releases](https://github.com/marvin1099/OpenRCT-Plugin-Manager/releases)
-and install it with:
+Download the `.whl` file from [GitHub Releases](https://github.com/marvin1099/OpenRCT-Plugin-Manager/releases),
+then install it from a terminal:
 
 ```bash
 python -m pip install ./openrct_plugin_manager-1.0.0-py3-none-any.whl
 ```
 
-## Development
+This wheel works on Windows, macOS, and Linux. If your system uses a different
+Python command, use `python3` or `py -3.11` instead of `python`.
+
+Check that it is installed:
 
 ```bash
-uv sync --all-groups
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
+openrct-plugin-manager --help
 ```
 
-For a local editable install:
+If that command is not found, try `python -m openrct_plugin_pm --help`. Your
+Python scripts folder may not be on your `PATH`.
+
+### Run the single-file version
+
+The release also includes `openrct-plugin-manager.pyz`. It needs Python 3.11 or
+newer, but does not need to be installed with `pip`.
+
+On Linux or macOS, copy it into `~/.local/bin`, make it executable, and run it:
 
 ```bash
-uv run openrct-plugin-manager --help
+mkdir -p ~/.local/bin
+cp openrct-plugin-manager.pyz ~/.local/bin/openrct-plugin-manager
+chmod +x ~/.local/bin/openrct-plugin-manager
+openrct-plugin-manager --help
 ```
 
-`openrct-plugin-pm` and `orct-pldl` remain command aliases for compatibility.
-The root `orct-pldl.py` is a small launcher for a source checkout; the
-`openrct-plugin-manager` command is preferred.
+Make sure `~/.local/bin` is on your `PATH`. On Windows, run it with the Python
+launcher:
 
-## Choosing the plugin directory
-
-The manager uses `OPENRCT2_PLUGIN_DIR` when set. Otherwise it uses the
-platform-standard OpenRCT2 plugin path (respecting `XDG_CONFIG_HOME` on Linux),
-even if that directory does not exist yet. It never silently installs into the
-current working directory. You can override the target per invocation with
-`--plugin-dir`; installation creates the selected directory when needed.
-
-The install manifest is `.openrct-plugin-pm.json` in that directory. When that
-file does not exist, the manager will read an existing `orct-pldl.json` as a
-legacy manifest. It migrates a legacy install only when its title identifies
-exactly one registry plugin. Ambiguous or unmatched records are retained as
-unresolved and are never automatically updated or removed.
-
-## Commands
-
-```text
-openrct-plugin-manager search <words...>
-openrct-plugin-manager catalog
-openrct-plugin-manager installed
-openrct-plugin-manager doctor
-openrct-plugin-manager install <registry-id-or-title-text> [--include-repository] [--dry-run]
-openrct-plugin-manager update [registry-id-or-title-text]
-openrct-plugin-manager remove <registry-id-or-title-text>
+```powershell
+py -3.11 .\openrct-plugin-manager.pyz --help
 ```
 
-Examples:
+## Get started
+
+Search for a plugin, then install it using the ID or name shown in the results:
 
 ```bash
 openrct-plugin-manager search park
-openrct-plugin-manager catalog --limit 20
-openrct-plugin-manager doctor
-openrct-plugin-manager install R_kgDOT67Vvw --all
-openrct-plugin-manager install R_kgDOT67Vvw --all --dry-run --json
-openrct-plugin-manager update
-openrct-plugin-manager remove R_kgDOT67Vvw
+openrct-plugin-manager install ID-or-name
 ```
 
-The shared options `--plugin-dir`, `--state-file`, `--cache-file`, `--timeout`,
-and `--json` can appear before or after the subcommand. `--json` emits structured
-results on stdout; errors are emitted as JSON on stderr. Update returns a
-nonzero status if any selected plugin fails, and cancelling an interactive
-selection returns status 2.
+Replace `ID-or-name` with the plugin’s ID or title. If there are several
+matches, the manager will ask you to choose. To install every file offered by
+the latest release without a prompt, add `--all`:
 
-The registry ID is displayed by `search` and `catalog`. `install` resolves a
-selector in this order: exact title, title prefix, then text contained anywhere
-in the title. It stops at the first tier with matches. One match is selected
-directly; multiple matches are listed and prompt for a choice on a terminal.
-Non-interactive runs report the matching IDs rather than guessing.
+```bash
+openrct-plugin-manager install ID-or-name --all
+```
 
-`install` lists JavaScript and ZIP assets from the latest GitHub release by
-default. Selecting a ZIP installs its JavaScript members only; paths are safely
-flattened to filenames, and unsafe entries, duplicate names, or collisions with
-other files are rejected. Provider checksums are verified against the downloaded
-archive before extraction. Repository files—including build scripts—are excluded
-unless `--include-repository` is supplied. With that option, release assets are
-listed first, followed by JavaScript files from the repository's **default branch**.
-Use `--file NUMBER` (repeat as needed) or `--all` for non-interactive installs.
-`--dry-run` previews the selected files without downloading or changing the
-plugin directory. `--json --dry-run --all` is useful for inspecting a complete
-selection from scripts.
-If GitHub supplies a SHA-256 digest, the manager verifies it before installing.
-If no provider digest is available, installation continues; the manager still
-records a locally computed hash for later modification detection. A local hash
-does not prove that the plugin publisher is trustworthy.
+Here are some other useful commands:
 
-`update` and `remove` use the same ID/exact-title/prefix/substring matching
-order against installed plugins. Ambiguous matches prompt on a terminal and
-require an explicit ID in non-interactive or JSON mode.
-Updates include repository files when the existing installation already owns
-repository-sourced files, so installs made by older versions remain updateable.
+```bash
+openrct-plugin-manager installed
+openrct-plugin-manager update
+openrct-plugin-manager remove ID-or-name
+openrct-plugin-manager doctor
+```
 
-Downloads are staged before installation. File changes and manifest writes are
-committed together; if saving the manifest fails, the manager restores the
-previous files and in-memory state. It refuses to overwrite files owned by
-another plugin or unmanaged files in the destination. Updates preserve the
-selected file set, and `update --force` is required to replace a managed file
-that has been modified locally. Identical update content is reported as
-`already current`. Removal likewise preserves local edits rather than deleting
-them.
+`doctor` checks whether installed files are present or have been changed.
+`--dry-run` previews an install without downloading plugin files or changing
+your plugin folder. Add `--json` for machine-readable output.
 
-`doctor` audits manifest-owned files without changing anything. It reports
-unchanged, modified, missing, or unverified files, along with unmanaged
-JavaScript files and unresolved legacy entries. A missing recorded hash is
-reported as unverified, not as a reason to block an install.
+## Where plugins are installed
 
-## Design
+By default, the manager uses the usual OpenRCT2 plugin folder for your
+operating system. It does not install files into the folder you happen to be
+working in. To use a different plugin folder, set `OPENRCT2_PLUGIN_DIR` or pass
+`--plugin-dir` to a command. The manager creates the folder if needed.
 
-- `models.py`: registry, installation, and manifest data models.
-- `hashing.py`: streaming SHA-256 helpers shared by migration, install, and audit paths.
-- `registry.py` / `github.py`: adapters for the plugin index and GitHub.
-- `storage.py`: versioned state, legacy migration, and atomic JSON writes.
-- `manager.py`: lifecycle operations and read-only installation audit.
-- `installer.py`: file ownership checks, staging, collision prevention, and cleanup.
-- `manager.py` / `cli.py`: user-facing operations and command-line parsing.
+## What happens during install and update
 
-The API cache is stored in the platform's user cache directory. Network refresh
-failures do not replace a last-known-good cached response with an empty index.
+- The manager offers JavaScript files and ZIP bundles from the plugin’s latest
+  GitHub release. For ZIP files, it installs JavaScript members only.
+- Files from the repository itself are not included by default. Use
+  `--include-repository` to include JavaScript files from the repository’s
+  default branch.
+- If GitHub provides a SHA-256 checksum, the manager checks it before
+  installing.
+- The manager will not overwrite files it does not own or files belonging to
+  another plugin. If you have edited an installed file yourself, run
+  `update --force` to replace it. Removing a plugin also leaves your local
+  edits in place.
+
+The manager keeps an install record in the plugin folder. It can read an
+existing `orct-pldl.json` record. Ambiguous or unmatched entries are left alone
+instead of being updated or removed automatically.
+
+## For contributors
+
+[`uv`](https://docs.astral.sh/uv/) installs the development tools and runs the
+checks:
+
+```bash
+uv sync --locked --all-groups
+uv run --locked pytest -q
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy
+```
+
+The older `openrct-plugin-pm` and `orct-pldl` command names are still available
+as aliases.
 
 ## License
 

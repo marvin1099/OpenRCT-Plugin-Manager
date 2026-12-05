@@ -13,6 +13,8 @@ First stable release of the reworked OpenRCT-Plugin-Manager.
 - Support JavaScript and ZIP assets from GitHub releases. ZIP installs extract
   JavaScript files only, validate archive paths and collisions, and track each
   installed archive member for updates and removal.
+- Provide a single-file Python app archive (`.pyz`) for systems with Python
+  3.11 or newer.
 - Audit installed files with `doctor`, and safely retain unresolved legacy
   manifest records.
 - Keep the `openrct-plugin-pm` and `orct-pldl` command aliases for compatibility.
