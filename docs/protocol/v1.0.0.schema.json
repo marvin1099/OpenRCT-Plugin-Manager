@@ -1,0 +1,562 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/marvin1099/OpenRCT-Plugin-Manager/blob/main/docs/protocol/v1.0.0.schema.json",
+  "title": "OpenRCT2 Plugin Companion serve protocol v1.0.0",
+  "oneOf": [
+    { "$ref": "#/$defs/helloRequest" },
+    { "$ref": "#/$defs/helloResponse" },
+    { "$ref": "#/$defs/helloError" },
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/successResponse" },
+    { "$ref": "#/$defs/errorResponse" },
+    { "$ref": "#/$defs/progress" }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    },
+    "protocol": { "const": "1.0.0" },
+    "emptyParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "refresh": { "type": "boolean", "default": false },
+    "helloRequest": {
+      "type": "object",
+      "required": ["type", "id", "protocols", "client"],
+      "properties": {
+        "type": { "const": "hello" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocols": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+        },
+        "client": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "version": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "helloResponse": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "server", "capabilities"],
+      "properties": {
+        "type": { "const": "hello" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "server": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "const": "OpenRCT-Plugin-Manager" },
+            "version": { "type": "string", "maxLength": 64 }
+          },
+          "additionalProperties": false
+        },
+        "capabilities": {
+          "type": "object",
+          "required": ["operations", "mutations_enabled"],
+          "properties": {
+            "operations": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "manager.status",
+                  "plugins.search",
+                  "plugins.catalog",
+                  "plugins.installed",
+                  "plugins.doctor",
+                  "plugins.install_options",
+                  "plugins.install",
+                  "plugins.update",
+                  "plugins.remove",
+                  "companion.ensure"
+                ]
+              }
+            },
+            "mutations_enabled": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "helloError": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "error"],
+      "properties": {
+        "type": { "const": "error" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "type": ["string", "null"] },
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "retryable", "supported_protocols"],
+          "properties": {
+            "code": { "const": "PROTOCOL_UNSUPPORTED" },
+            "message": { "type": "string", "maxLength": 512 },
+            "retryable": { "const": false },
+            "supported_protocols": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/protocol" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "pluginId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "searchParams": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "maxLength": 256, "default": "" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 },
+        "refresh": { "$ref": "#/$defs/refresh" }
+      },
+      "additionalProperties": false
+    },
+    "catalogParams": {
+      "type": "object",
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 },
+        "refresh": { "$ref": "#/$defs/refresh" }
+      },
+      "additionalProperties": false
+    },
+    "installOptionsParams": {
+      "type": "object",
+      "required": ["plugin_id"],
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "include_repository": { "type": "boolean", "default": false },
+        "refresh": { "$ref": "#/$defs/refresh" }
+      },
+      "additionalProperties": false
+    },
+    "installParams": {
+      "type": "object",
+      "required": ["plugin_id", "selection_token", "file_indices"],
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "selection_token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "file_indices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1, "maximum": 500 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "updateParams": {
+      "type": "object",
+      "properties": {
+        "plugin_id": { "anyOf": [{ "$ref": "#/$defs/pluginId" }, { "type": "null" }] },
+        "refresh": { "$ref": "#/$defs/refresh" }
+      },
+      "additionalProperties": false
+    },
+    "removeParams": {
+      "type": "object",
+      "required": ["plugin_id"],
+      "properties": { "plugin_id": { "$ref": "#/$defs/pluginId" } },
+      "additionalProperties": false
+    },
+    "ensureParams": {
+      "type": "object",
+      "properties": { "refresh": { "$ref": "#/$defs/refresh" } },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "operation", "params"],
+      "properties": {
+        "type": { "const": "request" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "operation": {
+          "enum": [
+            "manager.status",
+            "plugins.search",
+            "plugins.catalog",
+            "plugins.installed",
+            "plugins.doctor",
+            "plugins.install_options",
+            "plugins.install",
+            "plugins.update",
+            "plugins.remove",
+            "companion.ensure"
+          ]
+        },
+        "params": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "operation": { "const": "manager.status" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/emptyParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.search" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/searchParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.catalog" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/catalogParams" } } }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": { "enum": ["plugins.installed", "plugins.doctor"] }
+            }
+          },
+          "then": { "properties": { "params": { "$ref": "#/$defs/emptyParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.install_options" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/installOptionsParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.install" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/installParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.update" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/updateParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugins.remove" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/removeParams" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "companion.ensure" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/ensureParams" } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "successResponse": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "ok", "result"],
+      "properties": {
+        "type": { "const": "response" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "ok": { "const": true },
+        "result": { "$ref": "#/$defs/successResult" }
+      },
+      "additionalProperties": false
+    },
+    "errorResponse": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "ok", "error"],
+      "properties": {
+        "type": { "const": "response" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "required": ["code", "message", "retryable"],
+          "properties": {
+            "code": {
+              "enum": [
+                "BAD_REQUEST",
+                "PROTOCOL_MISMATCH",
+                "UNKNOWN_OPERATION",
+                "MUTATIONS_DISABLED",
+                "NOT_FOUND",
+                "AMBIGUOUS",
+                "OFFLINE",
+                "CONFLICT",
+                "STALE_SELECTION",
+                "BUSY",
+                "RESPONSE_TOO_LARGE",
+                "INTERNAL"
+              ]
+            },
+            "message": { "type": "string", "maxLength": 512 },
+            "retryable": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "progress": {
+      "type": "object",
+      "required": ["type", "id", "protocol", "stage", "message"],
+      "properties": {
+        "type": { "const": "progress" },
+        "id": { "$ref": "#/$defs/id" },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "stage": { "const": "working" },
+        "message": { "type": "string", "maxLength": 256 }
+      },
+      "additionalProperties": false
+    },
+    "pluginSummary": {
+      "type": "object",
+      "required": ["id", "name", "author", "description", "stars", "updated_at", "tags"],
+      "properties": {
+        "id": { "$ref": "#/$defs/pluginId" },
+        "name": { "type": "string", "maxLength": 256 },
+        "author": { "type": "string", "maxLength": 256 },
+        "description": { "type": "string", "maxLength": 4096 },
+        "stars": { "type": "integer", "minimum": 0 },
+        "updated_at": { "type": ["integer", "null"] },
+        "tags": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "catalogResult": {
+      "type": "object",
+      "required": ["plugins", "truncated"],
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/pluginSummary" }
+        },
+        "truncated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "installedFileSummary": {
+      "type": "object",
+      "required": ["source_name", "destination_name", "is_release", "release_tag"],
+      "properties": {
+        "source_name": { "type": "string", "maxLength": 512 },
+        "destination_name": { "type": "string", "maxLength": 256 },
+        "is_release": { "type": "boolean" },
+        "release_tag": { "type": ["string", "null"], "maxLength": 256 },
+        "archive_member_name": { "type": ["string", "null"], "maxLength": 512 },
+        "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "health_status": {
+          "enum": ["unchanged", "unverified", "modified", "missing", "symlink", "not_file", "unreadable"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "installationSummary": {
+      "type": "object",
+      "required": [
+        "plugin_id",
+        "name",
+        "author",
+        "installed_at",
+        "remote_updated_at",
+        "files",
+        "files_truncated"
+      ],
+      "properties": {
+        "plugin_id": { "$ref": "#/$defs/pluginId" },
+        "name": { "type": "string", "maxLength": 256 },
+        "author": { "type": "string", "maxLength": 256 },
+        "installed_at": { "type": "integer", "minimum": 0 },
+        "remote_updated_at": { "type": ["integer", "null"] },
+        "files": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/installedFileSummary" }
+        },
+        "files_truncated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "installedResult": {
+      "type": "object",
+      "required": ["installations", "truncated"],
+      "properties": {
+        "installations": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/installationSummary" }
+        },
+        "truncated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "doctorResult": {
+      "type": "object",
+      "required": [
+        "healthy",
+        "plugin_directory_exists",
+        "plugin_directory_is_directory",
+        "files",
+        "files_truncated",
+        "unmanaged_js_files",
+        "unmanaged_js_files_truncated",
+        "unresolved_legacy_count"
+      ],
+      "properties": {
+        "healthy": { "type": "boolean" },
+        "plugin_directory_exists": { "type": "boolean" },
+        "plugin_directory_is_directory": { "type": "boolean" },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["plugin_id", "plugin_name", "file", "status"],
+            "properties": {
+              "plugin_id": { "$ref": "#/$defs/pluginId" },
+              "plugin_name": { "type": "string", "maxLength": 256 },
+              "file": { "type": "string", "maxLength": 256 },
+              "status": {
+                "enum": ["unchanged", "unverified", "modified", "missing", "symlink", "not_file", "unreadable"]
+              },
+              "expected_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+              "actual_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "files_truncated": { "type": "boolean" },
+        "unmanaged_js_files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "type": "string", "maxLength": 256 }
+        },
+        "unmanaged_js_files_truncated": { "type": "boolean" },
+        "unresolved_legacy_count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "installOptionsResult": {
+      "type": "object",
+      "required": ["plugin", "selection_token", "files", "truncated"],
+      "properties": {
+        "plugin": { "$ref": "#/$defs/pluginSummary" },
+        "selection_token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["index", "source_name", "is_release", "release_tag", "is_archive"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 1, "maximum": 500 },
+              "source_name": { "type": "string", "maxLength": 512 },
+              "is_release": { "type": "boolean" },
+              "release_tag": { "type": ["string", "null"], "maxLength": 256 },
+              "is_archive": { "type": "boolean" },
+              "destination_name": { "type": ["string", "null"], "maxLength": 256 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "truncated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "installResult": {
+      "type": "object",
+      "required": ["status", "installation"],
+      "properties": {
+        "status": { "const": "installed" },
+        "installation": { "$ref": "#/$defs/installationSummary" }
+      },
+      "additionalProperties": false
+    },
+    "updateResult": {
+      "type": "object",
+      "required": ["results"],
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["plugin_id", "name", "status", "message"],
+            "properties": {
+              "plugin_id": { "type": ["string", "null"], "maxLength": 128 },
+              "name": { "type": ["string", "null"], "maxLength": 256 },
+              "status": { "enum": ["updated", "current", "failed"] },
+              "message": { "type": "string", "maxLength": 512 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "removeResult": {
+      "type": "object",
+      "required": ["status", "installation", "preserved_files"],
+      "properties": {
+        "status": { "const": "removed" },
+        "installation": { "$ref": "#/$defs/installationSummary" },
+        "preserved_files": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 256 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ensureResult": {
+      "type": "object",
+      "required": ["status", "installation"],
+      "properties": {
+        "status": { "enum": ["installed", "updated", "current"] },
+        "installation": { "$ref": "#/$defs/installationSummary" }
+      },
+      "additionalProperties": false
+    },
+    "statusResult": {
+      "type": "object",
+      "required": ["manager_version", "protocol", "mutations_enabled", "operations"],
+      "properties": {
+        "manager_version": { "type": "string", "maxLength": 64 },
+        "protocol": { "$ref": "#/$defs/protocol" },
+        "mutations_enabled": { "type": "boolean" },
+        "operations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "successResult": {
+      "oneOf": [
+        { "$ref": "#/$defs/statusResult" },
+        { "$ref": "#/$defs/catalogResult" },
+        { "$ref": "#/$defs/installedResult" },
+        { "$ref": "#/$defs/doctorResult" },
+        { "$ref": "#/$defs/installOptionsResult" },
+        { "$ref": "#/$defs/installResult" },
+        { "$ref": "#/$defs/updateResult" },
+        { "$ref": "#/$defs/removeResult" },
+        { "$ref": "#/$defs/ensureResult" }
+      ]
+    }
+  }
+}

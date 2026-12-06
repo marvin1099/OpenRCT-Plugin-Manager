@@ -63,6 +63,51 @@ def test_common_options_can_follow_the_subcommand(tmp_path: Path) -> None:
     assert before_command.json is True
 
 
+def test_serve_and_autostart_options_select_profile_and_mutation_policy(
+    tmp_path: Path,
+) -> None:
+    serve_args = build_parser().parse_args(
+        [
+            "serve",
+            "--plugin-dir",
+            str(tmp_path),
+            "--port",
+            "39772",
+            "--allow-mutations",
+        ]
+    )
+    assert serve_args.plugin_dir == tmp_path
+    assert serve_args.port == 39772
+    assert serve_args.allow_mutations is True
+
+    autostart_args = build_parser().parse_args(
+        ["autostart", "enable", "--plugin-dir", str(tmp_path), "--port", "39773"]
+    )
+    assert autostart_args.autostart_command == "enable"
+    assert autostart_args.plugin_dir == tmp_path
+    assert autostart_args.port == 39773
+    assert autostart_args.allow_mutations is False
+
+
+def test_serve_cli_starts_foreground_helper_with_read_only_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called: dict[str, Any] = {}
+
+    def fake_serve(manager: PluginManager, *, port: int, allow_mutations: bool) -> None:
+        called["manager"] = manager
+        called["port"] = port
+        called["allow_mutations"] = allow_mutations
+
+    monkeypatch.setattr("openrct_plugin_pm.cli.serve", fake_serve)
+
+    assert main(["serve", "--plugin-dir", str(tmp_path), "--port", "39774"]) == 0
+    assert called["port"] == 39774
+    assert called["allow_mutations"] is False
+    assert isinstance(called["manager"], PluginManager)
+
+
 class EmptyHttpClient(HttpClient):
     def get_json(self, url: str) -> Any:
         raise AssertionError(f"Unexpected HTTP request: {url}")

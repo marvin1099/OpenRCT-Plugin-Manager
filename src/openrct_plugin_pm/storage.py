@@ -13,26 +13,66 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from .errors import NetworkError, StateError
+from .errors import NetworkError, PluginDirectoryAmbiguousError, StateError
 from .models import AppState
 
 
 def default_plugin_directory() -> Path:
-    """Return the configured or platform-standard OpenRCT2 plugin directory."""
+    """Return the configured or uniquely discoverable OpenRCT2 plugin directory."""
     override = os.environ.get("OPENRCT2_PLUGIN_DIR")
     if override:
         return Path(override).expanduser()
 
+    explicit_xdg = os.environ.get("XDG_CONFIG_HOME")
+    if explicit_xdg and sys.platform not in {"win32", "darwin"}:
+        xdg_path = Path(explicit_xdg).expanduser()
+        if xdg_path.is_absolute():
+            return xdg_path / "OpenRCT2" / "plugin"
+
+    candidates = plugin_directory_candidates()
+    existing = [
+        candidate
+        for candidate in candidates
+        if candidate.exists() or (candidate.parent / "config.ini").is_file()
+    ]
+    if len(existing) > 1:
+        choices = ", ".join(str(path) for path in existing)
+        raise PluginDirectoryAmbiguousError(
+            "Multiple OpenRCT2 profiles were found; select one with --plugin-dir "
+            f"(or OPENRCT2_PLUGIN_DIR): {choices}"
+        )
+    if existing:
+        return existing[0]
+    return candidates[0]
+
+
+def plugin_directory_candidates() -> list[Path]:
+    """Return platform-standard plugin folders in preference order."""
     home = Path.home()
     if sys.platform == "win32":
-        return home / "Documents" / "OpenRCT2" / "plugin"
-    elif sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "OpenRCT2" / "plugin"
+        return [home / "Documents" / "OpenRCT2" / "plugin"]
+    if sys.platform == "darwin":
+        return [home / "Library" / "Application Support" / "OpenRCT2" / "plugin"]
 
     config_home = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")).expanduser()
     if not config_home.is_absolute():
         config_home = home / ".config"
-    return config_home / "OpenRCT2" / "plugin"
+    candidates = [
+        config_home / "OpenRCT2" / "plugin",
+        home / ".config" / "OpenRCT2" / "plugin",
+        home / ".var" / "app" / "io.openrct2.OpenRCT2" / "config" / "OpenRCT2" / "plugin",
+    ]
+    # XDG_CONFIG_HOME often points inside the Flatpak app-specific directory
+    # when the helper itself runs in that sandbox. Keep that candidate first,
+    # and de-duplicate aliases without resolving paths through symlinks.
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key not in seen:
+            unique.append(candidate)
+            seen.add(key)
+    return unique
 
 
 def default_cache_path() -> Path:

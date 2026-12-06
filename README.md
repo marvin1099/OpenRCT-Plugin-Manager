@@ -92,10 +92,62 @@ your plugin folder. Add `--json` for machine-readable output.
 
 ## Where plugins are installed
 
-By default, the manager uses the usual OpenRCT2 plugin folder for your
-operating system. It does not install files into the folder you happen to be
-working in. To use a different plugin folder, set `OPENRCT2_PLUGIN_DIR` or pass
-`--plugin-dir` to a command. The manager creates the folder if needed.
+By default, the manager discovers the usual OpenRCT2 plugin folder for your
+operating system. On Linux it checks the native XDG location and the Flatpak
+user-data location (`~/.var/app/io.openrct2.OpenRCT2/config/OpenRCT2/plugin`).
+When multiple known profiles exist, it stops and asks you to choose rather than
+guessing. It does not install files into the folder you happen to be working
+in. To select a profile, set `OPENRCT2_PLUGIN_DIR` or pass `--plugin-dir` to a
+command. Custom `XDG_CONFIG_HOME` is honored. For profiles launched with
+OpenRCT2's `--user-data-path`, pass the matching plugin folder explicitly. The
+manager creates the selected folder if needed.
+See the [discovery notes](docs/plugin-directory-detection.md) for candidate
+paths and runtime-test limitations.
+
+## In-game companion helper
+
+The OpenRCT2 Plugin Companion plugin communicates with this manager over a
+loopback-only TCP socket. Start the helper manually in a terminal:
+
+```bash
+openrct-plugin-manager serve
+```
+
+The helper starts independently of OpenRCT2, so it can be ready before or after
+the game starts. It listens only on `127.0.0.1:39771`; use `--port` to select a
+different local port. While idle it blocks in the operating system's socket
+wait; it does not poll the game or the plugin directory.
+
+The helper is read-only by default. To enable the bounded install, update,
+remove, and companion setup operations, opt in explicitly:
+
+```bash
+openrct-plugin-manager serve --allow-mutations
+```
+
+**Security note:** loopback is not authentication. With mutations enabled, any
+local process that can connect to the selected port can request those
+operations. The helper does not accept arbitrary paths, URLs, file contents,
+or shell commands; installs are resolved by registry ID and use the manager's
+existing safe installer. Do not enable mutations if you do not trust local
+processes. The companion does not store credentials in OpenRCT2 shared storage.
+See the [versioned protocol contract](docs/protocol/v1.0.0.md).
+The measured executable-packaging comparison is in
+[serve distribution notes](docs/serve-distribution.md).
+
+To start the helper at login, regardless of whether you launch OpenRCT2 from
+Steam, a shortcut, a native launcher, or Flatpak:
+
+```bash
+openrct-plugin-manager autostart enable
+openrct-plugin-manager autostart status
+openrct-plugin-manager autostart disable
+```
+
+Login autostart is read-only unless enabled separately. For
+`autostart enable --allow-mutations`, the CLI prints the threat warning and
+requires you to type `ENABLE MUTATIONS`. The helper starts as a foreground
+process in manual mode; login registration is a separate, reversible setting.
 
 ## What happens during install and update
 

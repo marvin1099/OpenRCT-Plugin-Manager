@@ -50,3 +50,7 @@ class SelectionRequiredError(PluginManagerError):
 
 class StateError(PluginManagerError):
     """The local state file is invalid or cannot be persisted."""
+
+
+class PluginDirectoryAmbiguousError(PluginManagerError):
+    """Multiple OpenRCT2 user profiles are present and need an explicit selection."""

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
+from .autostart import autostart_status, disable_autostart, enable_autostart
 from .errors import (
     AmbiguousPluginError,
     PluginManagerError,
@@ -17,6 +18,7 @@ from .errors import (
 )
 from .manager import PluginManager
 from .models import DoctorReport, Plugin, RemoteFile
+from .serve import DEFAULT_PORT, serve
 from .storage import default_plugin_directory
 
 
@@ -96,6 +98,39 @@ def build_parser() -> argparse.ArgumentParser:
     command_parsers.append(remove)
     remove.add_argument("plugin", help="registry ID or installed title text")
 
+    serve_command = commands.add_parser(
+        "serve",
+        help="run the loopback helper for the in-game companion",
+        description=(
+            "Run the foreground localhost helper. Mutating operations are disabled unless "
+            "--allow-mutations is explicitly selected; loopback is not authentication."
+        ),
+    )
+    command_parsers.append(serve_command)
+    serve_command.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve_command.add_argument(
+        "--allow-mutations",
+        action="store_true",
+        help="allow bounded plugin install/update/remove operations from any local process",
+    )
+    serve_command.add_argument("--from-autostart", action="store_true", help=argparse.SUPPRESS)
+
+    autostart = commands.add_parser(
+        "autostart",
+        help="enable, disable, or inspect the login helper",
+    )
+    autostart_commands = autostart.add_subparsers(dest="autostart_command", required=True)
+    autostart_enable = autostart_commands.add_parser("enable", help="start the helper at login")
+    command_parsers.append(autostart_enable)
+    autostart_enable.add_argument("--port", type=int, default=DEFAULT_PORT)
+    autostart_enable.add_argument(
+        "--allow-mutations",
+        action="store_true",
+        help="enable bounded mutations at login (requires a separate typed confirmation)",
+    )
+    autostart_commands.add_parser("disable", help="remove this helper's login registration")
+    autostart_commands.add_parser("status", help="show this helper's login registration")
+
     for command_parser in command_parsers:
         _add_common_options(command_parser, suppress_defaults=True)
 
@@ -111,8 +146,11 @@ def _add_common_options(
     parser.add_argument(
         "--plugin-dir",
         type=Path,
-        default=default if suppress_defaults else default_plugin_directory(),
-        help="OpenRCT2 plugin directory (default: platform-standard path or OPENRCT2_PLUGIN_DIR)",
+        default=default,
+        help=(
+            "OpenRCT2 plugin directory (default: discover a native/Flatpak profile or use "
+            "OPENRCT2_PLUGIN_DIR)"
+        ),
     )
     parser.add_argument(
         "--state-file",
@@ -139,13 +177,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "autostart":
+            return _autostart_command(args)
+        if args.plugin_dir is None:
+            args.plugin_dir = default_plugin_directory()
         manager = PluginManager.create(
             plugin_dir=args.plugin_dir,
             state_file=args.state_file,
             cache_file=args.cache_file,
             timeout_seconds=args.timeout,
         )
-        if args.command == "search":
+        if args.command == "serve":
+            serve(
+                manager,
+                port=args.port,
+                allow_mutations=args.allow_mutations,
+            )
+        elif args.command == "search":
             plugins = manager.search(" ".join(args.query), force=args.refresh)
             if args.json:
                 _print_catalog_json(plugins, args.limit)
@@ -248,6 +296,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+
+def _autostart_command(args: argparse.Namespace) -> int:
+    if args.autostart_command == "status":
+        status = autostart_status()
+    elif args.autostart_command == "disable":
+        status = disable_autostart()
+    elif args.autostart_command == "enable":
+        plugin_dir = args.plugin_dir or default_plugin_directory()
+        if args.allow_mutations and not _confirm_mutation_autostart():
+            return 2
+        status = enable_autostart(
+            port=args.port,
+            plugin_dir=plugin_dir,
+            allow_mutations=args.allow_mutations,
+            state_file=args.state_file,
+            cache_file=args.cache_file,
+            timeout_seconds=args.timeout,
+        )
+    else:
+        raise PluginManagerError("Unknown autostart command.")
+
+    if status.enabled:
+        policy = "mutations enabled" if status.mutations_enabled else "read-only"
+        print(f"Login helper enabled ({policy}): {status.location}")
+    else:
+        print(f"Login helper disabled: {status.location}")
+    return 0
+
+
+def _confirm_mutation_autostart() -> bool:
+    warning = (
+        "WARNING: localhost is not authentication. Any local process able to connect may "
+        "install, update, or remove managed plugins while this helper is running."
+    )
+    print(warning, file=sys.stderr)
+    if not sys.stdin.isatty():
+        raise PluginManagerError(
+            "Mutation-enabled autostart must be enabled interactively after reviewing the warning."
+        )
+    return input("Type ENABLE MUTATIONS to continue: ").strip() == "ENABLE MUTATIONS"
 
 
 def _install(

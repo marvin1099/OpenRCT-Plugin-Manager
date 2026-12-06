@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from openrct_plugin_pm.errors import PluginDirectoryAmbiguousError
 from openrct_plugin_pm.models import AppState, Installation, InstalledFile
 from openrct_plugin_pm.storage import JsonCache, StateStore, default_plugin_directory
 
@@ -49,6 +50,68 @@ def test_openrct2_plugin_directory_environment_override_takes_precedence(
     monkeypatch.setenv("OPENRCT2_PLUGIN_DIR", str(custom_directory))
 
     assert default_plugin_directory() == custom_directory
+
+
+def test_default_plugin_directory_discovers_flatpak_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openrct_plugin_pm.storage as storage
+
+    home = tmp_path / "home"
+    flatpak_user_dir = home / ".var" / "app" / "io.openrct2.OpenRCT2" / "config" / "OpenRCT2"
+    flatpak_user_dir.mkdir(parents=True)
+    (flatpak_user_dir / "config.ini").write_text("[general]\n", encoding="utf-8")
+    monkeypatch.setattr(storage.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("OPENRCT2_PLUGIN_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+    assert default_plugin_directory() == flatpak_user_dir / "plugin"
+
+
+def test_default_plugin_directory_requires_override_for_multiple_profiles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openrct_plugin_pm.storage as storage
+
+    home = tmp_path / "home"
+    native = home / ".config" / "OpenRCT2"
+    flatpak = home / ".var" / "app" / "io.openrct2.OpenRCT2" / "config" / "OpenRCT2"
+    native.mkdir(parents=True)
+    flatpak.mkdir(parents=True)
+    (native / "config.ini").write_text("[general]\n", encoding="utf-8")
+    (flatpak / "config.ini").write_text("[general]\n", encoding="utf-8")
+    monkeypatch.setattr(storage.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("OPENRCT2_PLUGIN_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+
+    with pytest.raises(PluginDirectoryAmbiguousError, match="--plugin-dir"):
+        default_plugin_directory()
+
+
+def test_custom_xdg_path_is_discovered_before_native_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openrct_plugin_pm.storage as storage
+
+    home = tmp_path / "home"
+    custom_config = tmp_path / "custom-xdg"
+    openrct_user_dir = custom_config / "OpenRCT2"
+    openrct_user_dir.mkdir(parents=True)
+    (openrct_user_dir / "config.ini").write_text("[general]\n", encoding="utf-8")
+    native_user_dir = home / ".config" / "OpenRCT2"
+    native_user_dir.mkdir(parents=True)
+    (native_user_dir / "config.ini").write_text("[general]\n", encoding="utf-8")
+    monkeypatch.setattr(storage.sys, "platform", "linux")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("OPENRCT2_PLUGIN_DIR", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(custom_config))
+
+    assert default_plugin_directory() == openrct_user_dir / "plugin"
 
 
 def test_manifest_round_trips_release_tag(tmp_path: Path) -> None:

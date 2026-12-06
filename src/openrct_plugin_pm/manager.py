@@ -25,6 +25,10 @@ from .models import (
 from .registry import PluginRegistry
 from .storage import JsonCache, StateStore, default_cache_path, default_plugin_directory
 
+COMPANION_PLUGIN_ID = "openrct-plugin-companion"
+COMPANION_REPOSITORY_URL = "https://github.com/marvin1099/OpenRCT-Plugin-Companion"
+COMPANION_RELEASE_ASSET = "openrct-plugin-companion.js"
+
 
 class PluginManager:
     """High-level operations used by the command-line interface."""
@@ -276,6 +280,65 @@ class PluginManager:
             persist=lambda _preserved: self._remove_installation(installation),
         )
         return installation, preserved
+
+    def ensure_companion(self, *, refresh: bool = False) -> tuple[Installation, str]:
+        """Install/update the fixed companion release without replacing user-owned bytes."""
+        plugin = Plugin(
+            id=COMPANION_PLUGIN_ID,
+            name="OpenRCT-Plugin-Companion",
+            author="Marvin",
+        )
+        repository = self.github.get_repository(COMPANION_REPOSITORY_URL, force=refresh)
+        assets = self.github.list_files(repository, force=refresh)
+        remote_file = next(
+            (
+                item
+                for item in assets
+                if item.is_release
+                and not item.is_archive
+                and item.destination_name == COMPANION_RELEASE_ASSET
+            ),
+            None,
+        )
+        if remote_file is None:
+            raise PluginNotFoundError(
+                "The companion release does not contain openrct-plugin-companion.js."
+            )
+
+        existing = self.state.installations.get(COMPANION_PLUGIN_ID)
+        if existing and remote_file.release_tag:
+            current_file = next(
+                (
+                    item
+                    for item in existing.files
+                    if item.destination_name == COMPANION_RELEASE_ASSET
+                ),
+                None,
+            )
+            path = self.plugin_dir / COMPANION_RELEASE_ASSET
+            if (
+                current_file
+                and current_file.source_path == remote_file.source_path
+                and current_file.release_tag == remote_file.release_tag
+                and current_file.sha256
+                and path.is_file()
+                and not path.is_symlink()
+                and sha256_file(path) == current_file.sha256
+            ):
+                return existing, "current"
+
+        installation = self.installer.install(
+            plugin,
+            repository,
+            [remote_file],
+            self.state,
+            existing=existing,
+            persist=lambda installed: self._save_installation(
+                installed,
+                resolve_legacy=existing is None,
+            ),
+        )
+        return installation, "installed" if existing is None else "updated"
 
     def _save_installation(
         self,
