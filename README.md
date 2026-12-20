@@ -21,6 +21,12 @@ and install it:
 python -m pip install ./openrct_plugin_manager-*.whl
 ```
 
+Or let [uv](https://docs.astral.sh/uv/) manage an isolated tool environment:
+
+```bash
+uv tool install ./openrct_plugin_manager-*.whl
+```
+
 The release also includes a single-file `.pyz` for Python 3.11+. Use
 `python3` or `py -3.11` if your system uses a different Python command.
 
