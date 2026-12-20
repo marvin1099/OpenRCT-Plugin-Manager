@@ -116,6 +116,13 @@ paths and runtime-test limitations.
 
 ## In-game companion helper
 
+For downloading, installing, and updating plugins from inside OpenRCT2, we
+recommend the [OpenRCT Plugin Companion](https://codeberg.org/marvin1099/OpenRCT-Plugin-Companion)
+(also mirrored on [GitHub](https://github.com/marvin1099/OpenRCT-Plugin-Companion)).
+It provides an in-game interface backed by this manager. To allow plugin
+changes from the game, start the helper with `--allow-mutations` as shown
+below; the default helper mode is read-only.
+
 The OpenRCT2 Plugin Companion plugin communicates with this manager over a
 loopback-only TCP socket. Start the helper manually in a terminal:
 
