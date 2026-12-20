@@ -11,6 +11,7 @@ from .errors import AmbiguousPluginError, PluginManagerError, PluginNotFoundErro
 from .github import GitHubClient
 from .hashing import sha256_file
 from .http_client import UrllibHttpClient
+from .ignore import load_default_ignore_names, normalize_plugin_name
 from .installer import PluginInstaller
 from .models import (
     AppState,
@@ -47,6 +48,7 @@ class PluginManager:
         self.registry = registry
         self.github = github
         self.installer = PluginInstaller(plugin_dir, github)
+        self.default_ignored_plugins = load_default_ignore_names()
 
     @classmethod
     def create(
@@ -76,11 +78,78 @@ class PluginManager:
             GitHubClient(http, cache),
         )
 
-    def search(self, query: str, *, force: bool = False) -> list[Plugin]:
-        return self.registry.search(query, force=force)
+    def search(
+        self,
+        query: str,
+        *,
+        force: bool = False,
+        include_ignored: bool = False,
+    ) -> list[Plugin]:
+        plugins = self.registry.search(query, force=force)
+        return self._filter_ignored(plugins, include_ignored=include_ignored)
 
-    def list_plugins(self, *, force: bool = False) -> list[Plugin]:
-        return self.registry.list_plugins(force=force)
+    def list_plugins(
+        self,
+        *,
+        force: bool = False,
+        include_ignored: bool = False,
+    ) -> list[Plugin]:
+        plugins = self.registry.list_plugins(force=force)
+        return self._filter_ignored(plugins, include_ignored=include_ignored)
+
+    def ignored_plugins(self) -> list[str]:
+        """Return the effective curated and user-added ignore names."""
+        removed = {normalize_plugin_name(name) for name in self.state.ignored_plugins_removed}
+        names: dict[str, str] = {}
+        for name in (*self.default_ignored_plugins, *self.state.ignored_plugins_added):
+            key = normalize_plugin_name(name)
+            if key and key not in removed:
+                names.setdefault(key, name)
+        return sorted(names.values(), key=str.casefold)
+
+    def is_ignored_plugin(self, name: str) -> bool:
+        key = normalize_plugin_name(name)
+        return bool(key) and any(
+            normalize_plugin_name(ignored) == key for ignored in self.ignored_plugins()
+        )
+
+    def add_ignored_plugin(self, name: str) -> bool:
+        clean_name = name.strip()
+        key = normalize_plugin_name(clean_name)
+        if not key:
+            raise PluginManagerError("An ignored plugin name cannot be empty.")
+        if self.is_ignored_plugin(clean_name):
+            return False
+
+        self.state.ignored_plugins_removed = [
+            item
+            for item in self.state.ignored_plugins_removed
+            if normalize_plugin_name(item) != key
+        ]
+        if not any(normalize_plugin_name(item) == key for item in self.default_ignored_plugins):
+            self.state.ignored_plugins_added.append(clean_name)
+        self.state_store.save(self.state)
+        return True
+
+    def remove_ignored_plugin(self, name: str) -> bool:
+        key = normalize_plugin_name(name)
+        if not key or not self.is_ignored_plugin(name):
+            return False
+
+        previous_count = len(self.state.ignored_plugins_added)
+        self.state.ignored_plugins_added = [
+            item for item in self.state.ignored_plugins_added if normalize_plugin_name(item) != key
+        ]
+        bundled_name = next(
+            (item for item in self.default_ignored_plugins if normalize_plugin_name(item) == key),
+            None,
+        )
+        if bundled_name and not any(
+            normalize_plugin_name(item) == key for item in self.state.ignored_plugins_removed
+        ):
+            self.state.ignored_plugins_removed.append(bundled_name)
+        self.state_store.save(self.state)
+        return previous_count != len(self.state.ignored_plugins_added) or bundled_name is not None
 
     def doctor(self) -> DoctorReport:
         """Audit managed files without changing the manifest or plugin directory."""
@@ -159,8 +228,38 @@ class PluginManager:
         )
         return repository, files
 
-    def find_install_candidates(self, selector: str, *, force: bool = False) -> list[Plugin]:
-        return self.registry.find_matches(selector, force=force)
+    def find_install_candidates(
+        self,
+        selector: str,
+        *,
+        force: bool = False,
+        include_ignored: bool = False,
+    ) -> list[Plugin]:
+        matches = self.registry.find_matches(selector, force=force)
+        if include_ignored or any(plugin.id == selector for plugin in matches):
+            return matches
+        visible = self._filter_ignored(matches)
+        if not visible and any(
+            normalize_plugin_name(plugin.name) == normalize_plugin_name(selector)
+            and self.is_ignored_plugin(plugin.name)
+            for plugin in matches
+        ):
+            raise PluginNotFoundError(
+                f"{selector!r} is on the ignore list. "
+                "Use its registry ID to install it intentionally."
+            )
+        return visible
+
+    def _filter_ignored(
+        self,
+        plugins: list[Plugin],
+        *,
+        include_ignored: bool = False,
+    ) -> list[Plugin]:
+        if include_ignored:
+            return plugins
+        ignored = {normalize_plugin_name(name) for name in self.ignored_plugins()}
+        return [plugin for plugin in plugins if normalize_plugin_name(plugin.name) not in ignored]
 
     def install(
         self,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Hide curated and per-profile ignored plugin names from Search and Catalogue,
+  with CLI commands to list and manage local exceptions.
+- Add `--include-ignored` for intentionally browsing hidden registry entries.
+- Add protocol v1.1.0 runtime-name metadata so the companion can match manager-
+  installed plugins to loaded OpenRCT2 plugins without executing plugin code.
+- Continue serving protocol v1.0.0 clients with their original response shape.
+
 ## 1.0.0
 
 First stable release of the reworked OpenRCT-Plugin-Manager.

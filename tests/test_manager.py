@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from openrct_plugin_pm.errors import AmbiguousPluginError, StateError
+from openrct_plugin_pm.errors import AmbiguousPluginError, PluginNotFoundError, StateError
 from openrct_plugin_pm.github import GitHubClient
 from openrct_plugin_pm.http_client import HttpClient
 from openrct_plugin_pm.manager import PluginManager
@@ -131,6 +131,44 @@ def _zip_bytes(name: str, content: bytes) -> bytes:
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr(name, content)
     return buffer.getvalue()
+
+
+def test_ignore_list_filters_catalogue_but_keeps_id_escape_hatch(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins"
+    plugins = [
+        Plugin("manager-id", "OpenRCT-Plugin-Manager"),
+        Plugin("tool-id", "OliUI"),
+        Plugin("normal-id", "Normal Plugin"),
+    ]
+    state_store = StateStore(tmp_path / "state.json", plugin_dir)
+    manager = PluginManager(
+        plugin_dir,
+        state_store,
+        AppState(),
+        DuplicateTitleRegistry(plugins, tmp_path / "registry-cache.json"),
+        PerPluginGitHub(tmp_path / "github-cache.json"),
+    )
+
+    assert [plugin.id for plugin in manager.list_plugins()] == ["normal-id"]
+    assert [plugin.id for plugin in manager.list_plugins(include_ignored=True)] == [
+        "manager-id",
+        "tool-id",
+        "normal-id",
+    ]
+    assert manager.search("OliUI") == []
+    assert [plugin.id for plugin in manager.search("OliUI", include_ignored=True)] == ["tool-id"]
+    with pytest.raises(PluginNotFoundError, match="Use its registry ID"):
+        manager.find_install_candidates("OliUI")
+    assert [plugin.id for plugin in manager.find_install_candidates("tool-id")] == ["tool-id"]
+
+    assert manager.remove_ignored_plugin("OliUI")
+    assert [plugin.id for plugin in manager.search("OliUI")] == ["tool-id"]
+    assert state_store.load().ignored_plugins_removed == ["OliUI"]
+    assert manager.add_ignored_plugin("Local Preview")
+    assert manager.is_ignored_plugin("local preview")
+    assert state_store.load().ignored_plugins_added == ["Local Preview"]
+    assert manager.remove_ignored_plugin("local preview")
+    assert not manager.is_ignored_plugin("Local Preview")
 
 
 def test_update_keeps_same_title_plugins_separate(tmp_path: Path) -> None:

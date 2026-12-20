@@ -137,7 +137,9 @@ def test_manifest_round_trips_release_tag(tmp_path: Path) -> None:
                     ),
                 ),
             )
-        }
+        },
+        ignored_plugins_added=["Local Preview"],
+        ignored_plugins_removed=["OliUI"],
     )
 
     state_store.save(state)
@@ -145,6 +147,22 @@ def test_manifest_round_trips_release_tag(tmp_path: Path) -> None:
     loaded = state_store.load()
     assert loaded.installations["plugin-a"].files[0].release_tag == "v1.2.3"
     assert loaded.installations["plugin-a"].files[0].provider_sha256 == "b" * 64
+    assert loaded.ignored_plugins_added == ["Local Preview"]
+    assert loaded.ignored_plugins_removed == ["OliUI"]
+    assert json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["schema_version"] == 3
+
+
+def test_v2_state_migrates_with_empty_ignore_overrides(tmp_path: Path) -> None:
+    state_path = tmp_path / "state.json"
+    state_path.write_text(
+        json.dumps({"schema_version": 2, "installations": {}, "unresolved_legacy": []}),
+        encoding="utf-8",
+    )
+
+    state = StateStore(state_path, tmp_path / "plugins").load()
+
+    assert state.ignored_plugins_added == []
+    assert state.ignored_plugins_removed == []
 
 
 def test_legacy_migration_keeps_ambiguous_names_unresolved(tmp_path: Path) -> None:

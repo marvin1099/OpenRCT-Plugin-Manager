@@ -111,7 +111,7 @@ def atomic_write(path: Path, content: bytes) -> None:
 
 
 class StateStore:
-    """Load and save the v2 state file, migrating an old config when present."""
+    """Load and save the v3 state file, migrating older state when present."""
 
     def __init__(self, path: Path, plugin_dir: Path, legacy_path: Path | None = None) -> None:
         self.path = path

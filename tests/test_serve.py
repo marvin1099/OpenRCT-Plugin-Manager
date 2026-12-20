@@ -10,7 +10,7 @@ from openrct_plugin_pm.errors import NetworkError
 from openrct_plugin_pm.models import AppState, DoctorReport, Plugin
 from openrct_plugin_pm.serve import (
     MAX_REQUEST_FRAME_BYTES,
-    PROTOCOL_VERSION,
+    SUPPORTED_PROTOCOL_VERSIONS,
     CompanionProtocolService,
     ProtocolError,
     create_server,
@@ -103,7 +103,7 @@ def test_v1_fixtures_interoperate_with_the_real_loopback_server() -> None:
         _send(client, _fixture("hello-request.json"))
         hello = _read(stream)
         assert hello == _fixture("hello-response.json") | {
-            "server": {"name": "OpenRCT-Plugin-Manager", "version": "1.0.0"}
+            "server": {"name": "OpenRCT-Plugin-Manager", "version": "1.1.0"}
         }
 
         _send(client, _fixture("search-request.json"))
@@ -114,7 +114,7 @@ def test_v1_fixtures_interoperate_with_the_real_loopback_server() -> None:
         assert progress["id"] == "r-1"
         assert response["type"] == "response"
         assert response["id"] == "r-1"
-        assert response["protocol"] == PROTOCOL_VERSION
+        assert response["protocol"] == "1.0.0"
         assert response["ok"] is True
         assert response["result"] == expected["result"]
     finally:
@@ -143,7 +143,7 @@ def test_server_handles_partial_hello_and_negotiation_failure() -> None:
         client.sendall(hello[12:] + b"\n")
         response = _read(stream)
         assert response["error"]["code"] == "PROTOCOL_UNSUPPORTED"
-        assert response["error"]["supported_protocols"] == [PROTOCOL_VERSION]
+        assert response["error"]["supported_protocols"] == list(SUPPORTED_PROTOCOL_VERSIONS)
         stream.close()
         client.close()
     finally:
@@ -167,7 +167,7 @@ def test_untrusted_requests_are_bounded_and_mutations_stay_disabled() -> None:
             {
                 "type": "request",
                 "id": "bad-1",
-                "protocol": PROTOCOL_VERSION,
+                "protocol": "1.0.0",
                 "operation": "manager.status",
                 "params": {"path": "/tmp/not-allowed"},
             },
@@ -182,7 +182,7 @@ def test_untrusted_requests_are_bounded_and_mutations_stay_disabled() -> None:
             {
                 "type": "request",
                 "id": "mutate-1",
-                "protocol": PROTOCOL_VERSION,
+                "protocol": "1.0.0",
                 "operation": "companion.ensure",
                 "params": {},
             },
@@ -230,7 +230,7 @@ def test_offline_registry_returns_protocol_error_without_fake_success() -> None:
             {
                 "type": "request",
                 "id": "offline-1",
-                "protocol": PROTOCOL_VERSION,
+                "protocol": "1.0.0",
                 "operation": "plugins.catalog",
                 "params": {},
             },

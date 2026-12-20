@@ -239,6 +239,8 @@ class AppState:
 
     installations: dict[str, Installation] = field(default_factory=dict)
     unresolved_legacy: list[dict[str, Any]] = field(default_factory=list)
+    ignored_plugins_added: list[str] = field(default_factory=list)
+    ignored_plugins_removed: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], plugin_dir: Path) -> AppState:
@@ -253,9 +255,21 @@ class AppState:
                 if isinstance(record, dict)
             }
             legacy = data.get("unresolved_legacy", [])
+            ignored_added = data.get("ignored_plugins_added", [])
+            ignored_removed = data.get("ignored_plugins_removed", [])
+            if not isinstance(ignored_added, list) or any(
+                not isinstance(name, str) for name in ignored_added
+            ):
+                raise ValueError("'ignored_plugins_added' must be an array of names")
+            if not isinstance(ignored_removed, list) or any(
+                not isinstance(name, str) for name in ignored_removed
+            ):
+                raise ValueError("'ignored_plugins_removed' must be an array of names")
             return cls(
                 installations=installations,
                 unresolved_legacy=[item for item in legacy if isinstance(item, dict)],
+                ignored_plugins_added=[name.strip() for name in ignored_added if name.strip()],
+                ignored_plugins_removed=[name.strip() for name in ignored_removed if name.strip()],
             )
         return cls._migrate_legacy(data, plugin_dir)
 
@@ -339,12 +353,14 @@ class AppState:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": 2,
+            "schema_version": 3,
             "installations": {
                 plugin_id: installation.to_dict()
                 for plugin_id, installation in sorted(self.installations.items())
             },
             "unresolved_legacy": self.unresolved_legacy,
+            "ignored_plugins_added": self.ignored_plugins_added,
+            "ignored_plugins_removed": self.ignored_plugins_removed,
         }
 
 

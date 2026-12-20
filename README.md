@@ -90,6 +90,14 @@ openrct-plugin-manager doctor
 `--dry-run` previews an install without downloading plugin files or changing
 your plugin folder. Add `--json` for machine-readable output.
 
+The curated ignore list hides templates, libraries, and development tools from
+Search and Catalogue. Use `--include-ignored` to show them. To add or remove
+per-profile exceptions, use `ignore add NAME`, `ignore remove NAME`, or
+`ignore list`; these overrides are stored in `.openrct-plugin-pm.json`. An
+ignored plugin can still be installed deliberately by its registry ID. The
+runtime list is bundled with the package; the root `ignore.json` remains as a
+compatibility copy for older releases.
+
 ## Where plugins are installed
 
 By default, the manager discovers the usual OpenRCT2 plugin folder for your

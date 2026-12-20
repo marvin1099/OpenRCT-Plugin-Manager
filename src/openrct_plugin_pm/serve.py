@@ -11,6 +11,7 @@ import socketserver
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -23,8 +24,14 @@ from .errors import (
 )
 from .manager import PluginManager
 from .models import DoctorReport, Installation, Plugin, RemoteFile, Repository
+from .runtime_metadata import (
+    MAX_RUNTIME_METADATA_BYTES,
+    RuntimeMetadata,
+    scan_runtime_metadata,
+)
 
-PROTOCOL_VERSION = "1.0.0"
+PROTOCOL_VERSION = "1.1.0"
+SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION, "1.0.0")
 DEFAULT_PORT = 39771
 MAX_REQUEST_FRAME_BYTES = 65_536
 MAX_RESPONSE_FRAME_BYTES = 1_048_576
@@ -97,7 +104,13 @@ class CompanionProtocolService:
         self._operation_lock = threading.RLock()
         self._selection_snapshots: dict[str, _SelectionSnapshot] = {}
 
-    def dispatch(self, operation: str, params: dict[str, Any]) -> dict[str, Any]:
+    def dispatch(
+        self,
+        operation: str,
+        params: dict[str, Any],
+        *,
+        protocol_version: str = PROTOCOL_VERSION,
+    ) -> dict[str, Any]:
         if operation not in OPERATIONS:
             raise ProtocolError("UNKNOWN_OPERATION", "This operation is not supported.")
         if operation in MUTATING_OPERATIONS and not self.mutations_enabled:
@@ -110,13 +123,19 @@ class CompanionProtocolService:
             # Refresh persisted state before every call: a foreground CLI command
             # may have changed the same profile while the service was running.
             self.manager.state = self.manager.state_store.load()
-            return self._dispatch_locked(operation, params)
+            return self._dispatch_locked(operation, params, protocol_version=protocol_version)
 
-    def _dispatch_locked(self, operation: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch_locked(
+        self,
+        operation: str,
+        params: dict[str, Any],
+        *,
+        protocol_version: str,
+    ) -> dict[str, Any]:
         if operation == "manager.status":
             return {
                 "manager_version": __version__,
-                "protocol": PROTOCOL_VERSION,
+                "protocol": protocol_version,
                 "mutations_enabled": self.mutations_enabled,
                 "operations": list(OPERATIONS),
             }
@@ -136,7 +155,14 @@ class CompanionProtocolService:
             )
             result = installations[:200]
             return {
-                "installations": [_installation_summary(item) for item in result],
+                "installations": [
+                    _installation_summary(
+                        item,
+                        plugin_dir=self.manager.plugin_dir,
+                        include_runtime_metadata=protocol_version == "1.1.0",
+                    )
+                    for item in result
+                ],
                 "truncated": len(installations) > len(result),
             }
         if operation == "plugins.doctor":
@@ -354,7 +380,11 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
             if self._pending or not self._valid_hello(hello):
                 return
             offered = hello["protocols"]
-            if PROTOCOL_VERSION not in offered:
+            protocol_version = next(
+                (version for version in SUPPORTED_PROTOCOL_VERSIONS if version in offered),
+                None,
+            )
+            if protocol_version is None:
                 self._write_message(
                     {
                         "type": "error",
@@ -364,17 +394,18 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "code": "PROTOCOL_UNSUPPORTED",
                             "message": "No mutually supported protocol version.",
                             "retryable": False,
-                            "supported_protocols": [PROTOCOL_VERSION],
+                            "supported_protocols": list(SUPPORTED_PROTOCOL_VERSIONS),
                         },
                     }
                 )
                 return
+            self._protocol_version = protocol_version
             service = self.server.service
             self._write_message(
                 {
                     "type": "hello",
                     "id": hello_id,
-                    "protocol": PROTOCOL_VERSION,
+                    "protocol": protocol_version,
                     "server": {"name": "OpenRCT-Plugin-Manager", "version": __version__},
                     "capabilities": {
                         "operations": list(OPERATIONS),
@@ -413,7 +444,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                         ProtocolError("BAD_REQUEST", "Requests cannot be pipelined."),
                     )
                     return
-                if message["protocol"] != PROTOCOL_VERSION:
+                if message["protocol"] != protocol_version:
                     self._write_error(
                         request_id,
                         ProtocolError("PROTOCOL_MISMATCH", "Request protocol does not match."),
@@ -437,26 +468,31 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                         {
                             "type": "progress",
                             "id": request_id,
-                            "protocol": PROTOCOL_VERSION,
+                            "protocol": protocol_version,
                             "stage": "working",
                             "message": _PROGRESS_MESSAGES[operation],
                         }
                     )
                 try:
-                    result = service.dispatch(operation, message["params"])
+                    result = service.dispatch(
+                        operation,
+                        message["params"],
+                        protocol_version=protocol_version,
+                    )
                     response: dict[str, Any] = {
                         "type": "response",
                         "id": request_id,
-                        "protocol": PROTOCOL_VERSION,
+                        "protocol": protocol_version,
                         "ok": True,
                         "result": result,
                     }
                 except ProtocolError as exc:
-                    response = _error_response(request_id, exc)
+                    response = _error_response(request_id, exc, protocol_version=protocol_version)
                 except PluginNotFoundError:
                     response = _error_response(
                         request_id,
                         ProtocolError("NOT_FOUND", "No matching plugin or installation was found."),
+                        protocol_version=protocol_version,
                     )
                 except AmbiguousPluginError:
                     response = _error_response(
@@ -465,6 +501,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "AMBIGUOUS",
                             "The operation matched multiple entries; use an exact plugin ID.",
                         ),
+                        protocol_version=protocol_version,
                     )
                 except FileConflictError:
                     response = _error_response(
@@ -473,6 +510,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "CONFLICT",
                             "A target file is unmanaged, shared, or locally modified.",
                         ),
+                        protocol_version=protocol_version,
                     )
                 except NetworkError:
                     response = _error_response(
@@ -482,6 +520,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "The manager could not reach the plugin index or release service.",
                             retryable=True,
                         ),
+                        protocol_version=protocol_version,
                     )
                 except PluginManagerError:
                     response = _error_response(
@@ -490,6 +529,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "INTERNAL",
                             "The manager could not complete this operation.",
                         ),
+                        protocol_version=protocol_version,
                     )
                 except (OSError, ValueError):
                     response = _error_response(
@@ -498,6 +538,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "INTERNAL",
                             "The manager could not complete this operation.",
                         ),
+                        protocol_version=protocol_version,
                     )
                 except Exception:
                     _LOG.exception("Unhandled companion protocol operation failure")
@@ -507,6 +548,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "INTERNAL",
                             "The manager could not complete this operation.",
                         ),
+                        protocol_version=protocol_version,
                     )
                 self._write_message(response)
         except (OSError, TimeoutError, ProtocolError):
@@ -571,6 +613,7 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
                             "RESPONSE_TOO_LARGE",
                             "The response exceeds the protocol size limit.",
                         ),
+                        protocol_version=getattr(self, "_protocol_version", PROTOCOL_VERSION),
                     )
                 )
             else:
@@ -582,7 +625,13 @@ class _ProtocolRequestHandler(socketserver.StreamRequestHandler):
             return
 
     def _write_error(self, request_id: str, error: ProtocolError) -> None:
-        self._write_message(_error_response(request_id, error))
+        self._write_message(
+            _error_response(
+                request_id,
+                error,
+                protocol_version=getattr(self, "_protocol_version", PROTOCOL_VERSION),
+            )
+        )
 
     @staticmethod
     def _valid_hello(message: dict[str, Any]) -> bool:
@@ -806,9 +855,14 @@ def _remote_file_summary(index: int, remote_file: RemoteFile) -> dict[str, Any]:
     }
 
 
-def _installation_summary(installation: Installation) -> dict[str, Any]:
+def _installation_summary(
+    installation: Installation,
+    *,
+    plugin_dir: Path | None = None,
+    include_runtime_metadata: bool = False,
+) -> dict[str, Any]:
     files = installation.files[:500]
-    return {
+    summary = {
         "plugin_id": _clean_text(installation.plugin_id, 128),
         "name": _clean_text(installation.name, 256),
         "author": _clean_text(installation.author, 256),
@@ -817,6 +871,36 @@ def _installation_summary(installation: Installation) -> dict[str, Any]:
         "files": [_installed_file_summary(item) for item in files],
         "files_truncated": len(installation.files) > len(files),
     }
+    if include_runtime_metadata:
+        metadata = _installation_runtime_metadata(installation, plugin_dir)
+        summary["runtime_names"] = list(metadata.names)
+        summary["runtime_names_resolved"] = metadata.resolved
+    return summary
+
+
+def _installation_runtime_metadata(
+    installation: Installation, plugin_dir: Path | None
+) -> RuntimeMetadata:
+    if plugin_dir is None:
+        return RuntimeMetadata((), False)
+    names: list[str] = []
+    resolved = True
+    for installed_file in installation.files:
+        if not installed_file.destination_name.casefold().endswith(".js"):
+            continue
+        path = plugin_dir / installed_file.destination_name
+        try:
+            with path.open("rb") as source_file:
+                source = source_file.read(MAX_RUNTIME_METADATA_BYTES + 1)
+            metadata = scan_runtime_metadata(source)
+        except OSError:
+            metadata = RuntimeMetadata((), False)
+        if not metadata.resolved:
+            resolved = False
+        for name in metadata.names:
+            if name not in names:
+                names.append(name)
+    return RuntimeMetadata(tuple(names), resolved and bool(names))
 
 
 def _installed_file_summary(installed_file: Any) -> dict[str, Any]:
@@ -882,11 +966,16 @@ def _files_changed(previous: Installation, current: Installation) -> bool:
     return previous_hashes != current_hashes
 
 
-def _error_response(request_id: str, error: ProtocolError) -> dict[str, Any]:
+def _error_response(
+    request_id: str,
+    error: ProtocolError,
+    *,
+    protocol_version: str = PROTOCOL_VERSION,
+) -> dict[str, Any]:
     return {
         "type": "response",
         "id": request_id,
-        "protocol": PROTOCOL_VERSION,
+        "protocol": protocol_version,
         "ok": False,
         "error": {
             "code": error.code,

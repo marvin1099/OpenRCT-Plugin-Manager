@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ import pytest
 
 from openrct_plugin_pm.errors import AmbiguousPluginError
 from openrct_plugin_pm.http_client import HttpClient
+from openrct_plugin_pm.ignore import load_default_ignore_names
 from openrct_plugin_pm.registry import PluginRegistry
 from openrct_plugin_pm.storage import JsonCache
 
@@ -105,3 +107,11 @@ def test_index_request_uses_json_api_shape(registry) -> None:
     client.list_plugins()
 
     assert http.requested == ["https://openrct2plugins.org/list/?sort=updated&p=1&results=100&json"]
+
+
+def test_bundled_ignore_data_matches_the_legacy_public_json() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+
+    assert list(load_default_ignore_names()) == json.loads(
+        (project_root / "ignore.json").read_text(encoding="utf-8")
+    )

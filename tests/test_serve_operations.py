@@ -183,7 +183,7 @@ def test_cached_status_works_offline_but_catalog_reports_offline(tmp_path: Path)
     registry.offline = True
 
     status = service.dispatch("manager.status", {})
-    assert status["protocol"] == "1.0.0"
+    assert status["protocol"] == "1.1.0"
 
     with pytest.raises(NetworkError, match="offline"):
         service.dispatch("plugins.catalog", {})

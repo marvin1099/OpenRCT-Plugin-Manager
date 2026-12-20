@@ -31,6 +31,9 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/openrct_plugin_pm"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"src/openrct_plugin_pm/data/ignore.json" = "openrct_plugin_pm/data/ignore.json"
+
 [tool.hatch.version]
 path = "src/openrct_plugin_pm/__init__.py"
 

@@ -63,6 +63,16 @@ def test_common_options_can_follow_the_subcommand(tmp_path: Path) -> None:
     assert before_command.json is True
 
 
+def test_ignore_and_include_ignored_cli_options_are_available() -> None:
+    search_args = build_parser().parse_args(["search", "library", "--include-ignored"])
+    catalog_args = build_parser().parse_args(["catalog", "--include-ignored"])
+    ignore_args = build_parser().parse_args(["ignore", "remove", "OliUI"])
+
+    assert search_args.include_ignored is True
+    assert catalog_args.include_ignored is True
+    assert (ignore_args.action, ignore_args.name) == ("remove", "OliUI")
+
+
 def test_serve_and_autostart_options_select_profile_and_mutation_policy(
     tmp_path: Path,
 ) -> None:

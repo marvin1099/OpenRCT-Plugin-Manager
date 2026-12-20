@@ -42,11 +42,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     search.add_argument("--refresh", action="store_true", help="refresh cached API results")
     search.add_argument("--limit", type=int, default=50, help="maximum number of results to print")
+    search.add_argument(
+        "--include-ignored",
+        action="store_true",
+        help="include plugins hidden by the default or local ignore list",
+    )
 
     catalog = commands.add_parser("catalog", help="list plugins in the online index")
     command_parsers.append(catalog)
     catalog.add_argument("--refresh", action="store_true", help="refresh cached API results")
     catalog.add_argument("--limit", type=int, default=50, help="maximum number of results to print")
+    catalog.add_argument(
+        "--include-ignored",
+        action="store_true",
+        help="include plugins hidden by the default or local ignore list",
+    )
+
+    ignore = commands.add_parser("ignore", help="manage locally ignored plugin names")
+    command_parsers.append(ignore)
+    ignore.add_argument("action", choices=("list", "add", "remove"))
+    ignore.add_argument("name", nargs="?", help="plugin name to add or remove")
 
     installed = commands.add_parser("installed", help="list managed local installations")
     command_parsers.append(installed)
@@ -194,17 +209,48 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allow_mutations=args.allow_mutations,
             )
         elif args.command == "search":
-            plugins = manager.search(" ".join(args.query), force=args.refresh)
+            plugins = manager.search(
+                " ".join(args.query),
+                force=args.refresh,
+                include_ignored=args.include_ignored,
+            )
             if args.json:
                 _print_catalog_json(plugins, args.limit)
             else:
                 _print_catalog(plugins, args.limit)
         elif args.command == "catalog":
-            plugins = manager.list_plugins(force=args.refresh)
+            plugins = manager.list_plugins(
+                force=args.refresh,
+                include_ignored=args.include_ignored,
+            )
             if args.json:
                 _print_catalog_json(plugins, args.limit)
             else:
                 _print_catalog(plugins, args.limit)
+        elif args.command == "ignore":
+            if args.action == "list":
+                if args.name is not None:
+                    raise PluginManagerError("'ignore list' does not take a plugin name.")
+                names = manager.ignored_plugins()
+                if args.json:
+                    _print_json({"ignored_plugins": names})
+                else:
+                    print("Ignored plugin names:")
+                    for name in names:
+                        print(f"- {name}")
+            else:
+                if not args.name or not args.name.strip():
+                    raise PluginManagerError(f"'ignore {args.action}' requires a plugin name.")
+                if args.action == "add":
+                    changed = manager.add_ignored_plugin(args.name)
+                    result = "added" if changed else "already ignored"
+                else:
+                    changed = manager.remove_ignored_plugin(args.name)
+                    result = "removed" if changed else "not ignored"
+                if args.json:
+                    _print_json({"name": args.name.strip(), "action": result})
+                else:
+                    print(f"{args.name.strip()}: {result}.")
         elif args.command == "installed":
             _print_installed(manager, json_output=args.json)
         elif args.command == "doctor":
