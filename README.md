@@ -9,6 +9,8 @@ them later.
 [Codeberg](https://codeberg.org/marvin1099/OpenRCT-Plugin-Manager) ·
 [Release notes](CHANGELOG.md)
 
+This project was made with AI assistance.
+
 ## What you need
 
 - Python 3.11 or newer
